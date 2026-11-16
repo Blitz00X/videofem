@@ -1,0 +1,97 @@
+"""Loopback-only, dependency-light local application server."""
+import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import threading
+from urllib.parse import urlsplit
+
+from fem import solve
+
+ROOT = Path(__file__).resolve().parent / 'web'
+SOLVE_LOCK = threading.Lock()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def send_bytes(self, status, body, content_type):
+        self.send_response(status)
+        self.send_header('Content-Type',content_type)
+        self.send_header('Content-Length',str(len(body)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
+                         "style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json_response(self,status,data):
+        self.send_bytes(status,json.dumps(data,ensure_ascii=False,allow_nan=False).encode(),
+                        'application/json; charset=utf-8')
+
+    def allowed(self):
+        allowed_hosts = {f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}'}
+        return True  # public demo copy
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.json_response(403,{'error':'Yerel adres gerekli.'})
+        path = urlsplit(self.path).path
+        if path == '/api/health':
+            return self.json_response(200,{'status':'ok','version':'0.1.0'})
+        files = {'/':('index.html','text/html'),'/app.js':('app.js','text/javascript'),
+                 '/style.css':('style.css','text/css')}
+        if path not in files:
+            return self.json_response(404,{'error':'Bulunamadı.'})
+        name,kind = files[path]
+        self.send_bytes(200,(ROOT/name).read_bytes(),kind+'; charset=utf-8')
+
+    def do_POST(self):
+        origin = self.headers.get('Origin')
+        if not self.allowed():
+            return self.json_response(403,{'error':'Farklı kaynaktan istek reddedildi.'})
+        if self.path != '/api/solve':
+            return self.json_response(404,{'error':'Bulunamadı.'})
+        try:
+            size = int(self.headers.get('Content-Length','0'))
+        except ValueError:
+            return self.json_response(400,{'error':'Geçersiz istek boyutu.'})
+        if not 0 < size <= 65536:
+            return self.json_response(413,{'error':'İstek 1–65536 bayt olmalı.'})
+        try:
+            data = json.loads(self.rfile.read(size))
+        except (ValueError,UnicodeError):
+            return self.json_response(400,{'error':'Geçerli JSON gerekli.'})
+        if not SOLVE_LOCK.acquire(blocking=False):
+            return self.json_response(429,{'error':'Bir analiz zaten çalışıyor; tamamlanmasını bekleyin.'})
+        try:
+            try:
+                result = solve(data)
+            except ValueError as exc:
+                return self.json_response(422,{'error':str(exc)})
+            except Exception:
+                return self.json_response(500,{'error':'Hesap tamamlanamadı; terminali ve girdileri kontrol edin.'})
+            self.json_response(200,result)
+        finally:
+            SOLVE_LOCK.release()
+
+
+def make_server(port=8000):
+    return ThreadingHTTPServer(('127.0.0.1',port),Handler)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='VideoFEM yerel MVP')
+    parser.add_argument('--port',type=int,default=8000)
+    args = parser.parse_args()
+    with make_server(args.port) as server:
+        print(f'VideoFEM: http://127.0.0.1:{server.server_port}',flush=True)
+        print('Kapatmak için Ctrl+C. Video dosyaları tarayıcıda kalır.',flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass

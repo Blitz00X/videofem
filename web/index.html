@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>VideoFEM · FENG 497</title><link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="brand"><span class="mark">V</span><div>VideoFEM <small>FENG 497 · Çalışan prototip</small></div></div><span class="badge" id="health">Sunucu kontrol ediliyor</span></header>
+<main>
+  <section class="intro"><div><p class="eyebrow">GÖRÜNTÜDEN HESAP MODELİNE</p><h1>Gör. Ölçülendir. Analiz et.</h1><p>Video karesinden elle tanımlanan duvar geometrisi ve 3B sonlu elemanlar analizi.</p></div><button id="demo" class="secondary">Örnek duvarı yükle ↗</button></section>
+  <div class="layout">
+    <aside>
+      <section class="card"><h2><span>01</span> Görüntü ve geometri</h2>
+        <label class="upload">Video veya fotoğraf seç<input type="file" id="media" accept="video/*,image/*"></label>
+        <p class="hint">Dosyanız tarayıcıda kalır. MP4/WebM veya fotoğraf. Video en fazla 2 dk / 500 MB.</p>
+        <video id="video" controls preload="metadata" hidden></video>
+        <div id="videoTools" hidden><button id="capture" class="secondary">Bu kareyi al</button><button id="frames" class="secondary">12 kare çıkar</button></div>
+        <div id="thumbs" class="thumbs" aria-label="Video kareleri"></div>
+        <canvas id="photo" width="720" height="420" aria-label="Duvar köşelerini işaretleyin"></canvas>
+        <p id="photoStatus" class="hint">Örnek görüntü veya kendi çekiminiz üzerinde dört köşeyi sırayla tıklayın.</p>
+        <button id="clearCorners" class="textbutton">Köşeleri temizle</button>
+        <p class="notice">Köşe işaretleri görsel kayıt içindir. Gerçek ölçüleri aşağıya girin; otomatik fotogrametri yapılmaz.</p>
+        <div class="three"><label>En · m<input id="width" type="number" value="3" min="0.001" max="100" step="any" required></label><label>Boy · m<input id="height" type="number" value="3" min="0.001" max="100" step="any" required></label><label>Kalınlık · m<input id="thickness" type="number" value="0.2" min="0.001" max="100" step="any" required></label></div>
+      </section>
+      <section class="card"><h2><span>02</span> Malzeme ve yükler</h2>
+        <label>Örnek malzeme<select id="material"><option value="concrete">Beton · örnek elastik değerler</option><option value="steel">Çelik · örnek elastik değerler</option><option value="custom">Özel malzeme</option></select></label>
+        <div class="three"><label>E · MPa<input id="young" type="number" value="30000" min="0.001" step="any"></label><label>Poisson ν<input id="poisson" type="number" value="0.2" min="-0.94" max="0.489" step="any"></label><label>ρ · kg/m³<input id="density" type="number" value="2400" min="0" step="any"></label></div>
+        <p class="hint">Değerler örnektir. Beton için çatlama veya donatı davranışı hesaplanmaz.</p>
+        <label class="check"><input id="gravity" type="checkbox"> Öz ağırlığı ekle · −Y yönünde 9.81 m/s²</label>
+        <h3>Üst yüzeye toplam kuvvet</h3><div class="three"><label>Fx · kN<input id="fx" type="number" value="10" step="any"></label><label>Fy · kN<input id="fy" type="number" value="0" step="any"></label><label>Fz · kN<input id="fz" type="number" value="0" step="any"></label></div>
+        <p class="hint">X: en, Y: düşey, Z: kalınlık. Alt yüzey üç yönde sabit; üst yüzey yükü alana düzgün yayılır.</p>
+        <h3>Hesap ağı · eksen başına hücre</h3><div class="three"><label>Nx<input id="nx" type="number" value="8" min="2" max="24" step="1"></label><label>Ny<input id="ny" type="number" value="12" min="2" max="32" step="1"></label><label>Nz<input id="nz" type="number" value="2" min="2" max="8" step="1"></label></div>
+        <p class="hint">Her hücre 6 doğrusal tetra elemana ayrılır. En fazla 1200 hücre. İnce eleman eğilmesinde sonuç ağa duyarlıdır.</p>
+        <button id="solve" class="primary">Analizi çalıştır <span>→</span></button><p id="status" role="status" aria-live="polite">Hazır · ölçüleri ve yükleri kontrol edin.</p>
+      </section>
+    </aside>
+    <div class="results">
+      <section class="card viewerCard"><div class="viewerHead"><div><p class="eyebrow">3B HESAP MODELİ</p><h2 id="viewTitle">Geometri ön izlemesi</h2></div><select id="field" aria-label="Sonuç alanı"><option value="displacement">Yer değiştirme · mm</option><option value="stress">von Mises · MPa</option></select></div>
+        <canvas id="scene" aria-label="Döndürülebilir 3B duvar modeli"></canvas>
+        <div class="legend"><span id="legendMin">0</span><div></div><span id="legendMax">Analiz bekleniyor</span></div>
+        <div class="viewerTools"><label class="check"><input id="wire" type="checkbox" checked> Ağ çizgileri</label><label>Deformasyon × <input id="amplify" type="number" min="0" max="100000000" value="0" step="10"></label><button id="resetView" class="textbutton">Görünümü sıfırla</button></div>
+        <p class="hint">Sürükle: döndür · Tekerlek: yakınlaştır · Renk skalası her analizde yeniden hesaplanır.</p>
+      </section>
+      <div class="metrics"><div><span>Maks. yer değiştirme</span><strong id="maxU">—</strong></div><div><span>Maks. eleman von Mises</span><strong id="maxS">—</strong></div><div><span>Düğüm / tetra eleman</span><strong id="meshCount">—</strong></div></div>
+      <section class="card"><h2><span>03</span> Hesap kaydı ve kontrol</h2><div id="checks" class="checks">Analizden sonra kuvvet dengesi, mesnet tepkileri ve çözüm bilgileri burada görünür.</div><p id="warnings" class="notice">Bu sürüm tek, dolu dikdörtgen duvarın doğrusal elastik modelidir. Bina güvenliği, deprem performansı ve çatlak ilerlemesi değerlendirilmez.</p><div class="exports"><button id="exportJSON" disabled class="secondary">Proje + sonuç JSON</button><button id="exportCSV" disabled class="secondary">Düğüm sonuçları CSV</button><button id="exportPNG" disabled class="secondary">Görünüm PNG</button><button id="report" disabled class="secondary">HTML rapor</button></div></section>
+    </div>
+  </div>
+  <footer>VideoFEM 0.1 · Yerel çalışma · SI hesap birimleri · Fotoğraftan malzeme veya iç taşıyıcı sistem tahmin edilmez.</footer>
+</main>
+</body></html>
