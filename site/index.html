@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>VideoFEM · Dijital ikiz</title>
+<meta name="description" content="Telefon video ve fotoğraflarından bina dijital ikizleri: yedi ikiz sınıfı, üç gerçek bina." />
+<meta name="theme-color" content="#0d1416" />
+<style>
+  :root{
+    --bg:#0d1416; --panel:#151f22; --panel-2:#1b2629; --line:#2e4043; --line-soft:#223033;
+    --ink:#edf4ef; --ink-2:#a3b7b9; --ink-3:#6f8a8d; --accent:#bcf179; --accent-ink:#101719; --warn:#ffb478;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+  body{display:grid;grid-template-rows:auto auto 1fr;height:100dvh;overflow:hidden}
+  button{font:inherit}
+
+  .top{display:flex;align-items:center;gap:16px;padding:10px 18px;border-bottom:1px solid var(--line-soft);background:var(--panel)}
+  .brand{display:flex;align-items:center;gap:10px}
+  .mark{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--accent);color:var(--accent-ink);font-weight:800}
+  .brand b{display:block;line-height:1.1}
+  .brand small{color:var(--ink-3);font-size:11px}
+  .bldgs{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+  .bldgs button{appearance:none;border:1px solid var(--line);background:var(--panel-2);color:var(--ink-2);
+    padding:7px 13px;border-radius:999px;cursor:pointer;font-size:13px}
+  .bldgs button:hover{color:var(--ink);border-color:#4b6763}
+  .bldgs button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+
+  .classes{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;padding:10px 18px;border-bottom:1px solid var(--line-soft);background:#111a1c}
+  .classes button{appearance:none;text-align:left;border:1px solid var(--line);background:var(--panel-2);color:var(--ink-2);
+    padding:8px 10px;border-radius:10px;cursor:pointer;min-width:0}
+  .classes button .n{font-size:11px;font-weight:700;color:var(--ink-3);letter-spacing:.04em}
+  .classes button .t{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .classes button .s{display:block;font-size:11px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .classes button:not(:disabled):hover{border-color:#4b6763;color:var(--ink)}
+  .classes button[aria-pressed="true"]{background:#243235;border-color:var(--accent);color:var(--accent)}
+  .classes button[aria-pressed="true"] .n{color:var(--accent)}
+  .classes button:disabled{opacity:.38;cursor:not-allowed;border-style:dashed}
+
+  main{display:flex;min-height:0}
+  #stage{flex:1;position:relative;min-width:0}
+  canvas{display:block;width:100%;height:100%}
+  #overlay{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-2);font-size:13px;text-align:center;padding:24px;
+    background:radial-gradient(circle at 45% 40%,#172326,#0d1416)}
+  #overlay[hidden]{display:none}
+  .hint{position:absolute;left:14px;bottom:12px;font-size:12px;color:var(--ink-3);background:rgba(13,20,22,.75);
+    padding:6px 10px;border-radius:8px;border:1px solid var(--line-soft)}
+  .dim{position:absolute;font-size:12px;font-weight:700;color:var(--accent-ink);background:var(--accent);
+    padding:2px 7px;border-radius:6px;pointer-events:none;transform:translate(-50%,-50%);white-space:nowrap}
+  .tools{position:absolute;right:12px;top:12px;display:flex;gap:6px}
+  .tools label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2);background:rgba(21,31,34,.9);
+    border:1px solid var(--line);border-radius:8px;padding:5px 9px;cursor:pointer}
+  .tools input{accent-color:var(--accent)}
+
+  aside{width:360px;flex:0 0 auto;overflow-y:auto;background:var(--panel);border-left:1px solid var(--line-soft);padding:16px 18px 28px}
+  h1{font-size:17px;margin:0}
+  .sub{color:var(--ink-3);font-size:12px;margin:2px 0 12px}
+  .pill{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 8px;border-radius:999px;
+    background:#243235;color:var(--accent);border:1px solid var(--line);margin-bottom:10px}
+  h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);margin:18px 0 6px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td{padding:5px 0;border-bottom:1px solid var(--line-soft);vertical-align:top}
+  td:last-child{text-align:right;font-variant-numeric:tabular-nums}
+  td:first-child{color:var(--ink-2);padding-right:10px}
+  .ok{color:var(--accent)} .warn{color:var(--warn)} .muted{color:var(--ink-3)}
+  p.note{font-size:12px;color:var(--ink-3);line-height:1.55;margin:10px 0 0}
+
+  @media (max-width:900px){
+    .classes{grid-template-columns:repeat(7,minmax(118px,1fr));overflow-x:auto}
+    main{flex-direction:column}
+    #stage{min-height:52vh}
+    aside{width:100%;border-left:0;border-top:1px solid var(--line-soft)}
+    body{overflow:auto;height:auto;display:block}
+    .top{flex-wrap:wrap}
+    .bldgs{margin-left:0}
+  }
+</style>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark">V</span><div><b>VideoFEM</b><small>Telefon çekiminden dijital ikiz</small></div></div>
+  <nav class="bldgs" id="bldgs" aria-label="Bina seç"></nav>
+</header>
+<nav class="classes" id="classes" aria-label="Dijital ikiz sınıfı"></nav>
+<main>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="labels"></div>
+    <div class="tools" id="tools" hidden>
+      <label><input type="checkbox" id="rot" checked> Döndür</label>
+      <label><input type="checkbox" id="box" checked> Ölçü kutusu</label>
+    </div>
+    <div id="overlay"><span>yükleniyor…</span></div>
+    <div class="hint">sürükle: döndür · tekerlek: yakınlaş · sağ tık: kaydır</div>
+  </div>
+  <aside id="panel"></aside>
+</main>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from './vendor/OrbitControls.js';
+import { PLYLoader } from './vendor/PLYLoader.js';
+
+const CLASSES = [
+  { n: 1, t: 'Görsel temsil', s: 'Üretken YZ benzeri', need: 'Tek fotoğraftan üretken 3B model. Ölçü yok; henüz üretilmedi.' },
+  { n: 2, t: 'Yaklaşık temsil', s: 'YZ gördüğünü modeller', need: 'Claude fotoğraflardan parametrik model kurar (göz kararı ölçü). Henüz üretilmedi.' },
+  { n: 3, t: 'Geometrik ikiz', s: 'Fotogrametri, ölçülü', need: 'Bina etrafında video + 1 referans ölçü.' },
+  { n: 4, t: 'Anlamsal ikiz', s: 'Duvar, pencere, kapı', need: 'Geometrik ikiz + eleman etiketleme. Henüz üretilmedi.' },
+  { n: 5, t: 'Analitik ikiz', s: 'FEM yapısal analiz', need: 'Geometri + malzeme, mesnet, yük. Bu binalar için henüz yok.' },
+  { n: 6, t: 'İzleme ikizi', s: 'Zaman içinde fark', need: 'Aynı binanın tekrarlanan taramaları. Henüz tek tarama var.' },
+  { n: 7, t: 'Canlı ikiz', s: 'Sensörle güncellenen', need: 'Sensör verisi ve sürekli güncelleme. Kapsam dışı.' },
+];
+const fmt = (v, d = 2) => Number(v).toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// --- sahne
+const canvas = $('view'), stage = $('stage');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#0d1416');
+const camera = new THREE.PerspectiveCamera(45, 1, 10, 300000); camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true; controls.dampingFactor = 0.08; controls.maxPolarAngle = Math.PI * 0.495;
+controls.autoRotate = true; controls.autoRotateSpeed = 0.7;
+const grid = new THREE.GridHelper(40000, 40, 0x2c4448, 0x1b282b);
+grid.rotation.x = Math.PI / 2; grid.material.opacity = 0.4; grid.material.transparent = true; scene.add(grid);
+const content = new THREE.Group(); scene.add(content);
+const boxGroup = new THREE.Group(); scene.add(boxGroup);
+const loader = new PLYLoader();
+const cache = new Map();
+const loadPly = (url) => cache.get(url) || (cache.set(url, new Promise((res, rej) => loader.load(url, res, undefined, rej))), cache.get(url));
+let labels = [];
+const center = new THREE.Vector3();
+
+function clearScene() {
+  content.clear(); boxGroup.clear();
+  labels.forEach(l => l.el.remove()); labels = [];
+}
+function fit(W, L, H) {
+  center.set(W / 2, L / 2, H / 2);
+  const r = Math.hypot(W, L, H) / 2 + 600;
+  const aspect = Math.max(stage.clientWidth / stage.clientHeight, 0.55);
+  const dist = (r / Math.sin(camera.fov * Math.PI / 360)) * 0.85 / Math.min(1, aspect);
+  controls.target.copy(center);
+  camera.position.copy(center).add(new THREE.Vector3(1.0, -0.75, 0.55).normalize().multiplyScalar(dist));
+  controls.minDistance = r * 0.3; controls.maxDistance = r * 8;
+  grid.position.set(W / 2, L / 2, -5);
+  camera.updateProjectionMatrix(); controls.update();
+}
+function addBox(W, L, H, olcu) {
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(W, L, H)),
+    new THREE.LineBasicMaterial({ color: 0xbcf179, transparent: true, opacity: 0.85 }));
+  e.position.set(W / 2, L / 2, H / 2); boxGroup.add(e);
+  const txt = [fmt(W / 1000), fmt(L / 1000), fmt(H / 1000)].map(s => s + ' m');
+  const pos = [new THREE.Vector3(W / 2, -250, 0), new THREE.Vector3(W + 250, L / 2, 0), new THREE.Vector3(W + 250, -250, H / 2)];
+  labels = pos.map((p, i) => { const el = document.createElement('div'); el.className = 'dim'; el.textContent = txt[i]; $('labels').appendChild(el); return { pos: p, el }; });
+  boxGroup.visible = $('box').checked;
+}
+
+// --- veri ve arayuz
+const reg = await fetch('data/index.json', { cache: 'no-cache' }).then(r => r.json());
+const params = new URLSearchParams(location.search);
+let cur = { b: params.get('bina') || reg.binalar[0].id, c: Number(params.get('sinif')) || 3 };
+
+function renderBldgs() {
+  $('bldgs').innerHTML = reg.binalar.map(b =>
+    `<button data-b="${b.id}" aria-pressed="${b.id === cur.b}" title="${esc(b.alt)}">${esc(b.ad)}</button>`).join('');
+}
+function renderClasses(bina) {
+  $('classes').innerHTML = CLASSES.map(c => {
+    const on = !!bina.siniflar[c.n];
+    return `<button data-c="${c.n}" ${on ? '' : 'disabled'} aria-pressed="${on && c.n === cur.c}"
+      title="${esc(on ? c.s : 'Kapalı · ' + c.need)}"><span class="n">${c.n}</span><span class="t">${esc(c.t)}</span><span class="s">${esc(on ? c.s : 'henüz yok')}</span></button>`;
+  }).join('');
+}
+function renderPanel(bina, cls, data) {
+  const v = bina.veri;
+  const olcu = (data.olcu || []).map(o => `<tr><td>${esc(o.ad)}</td><td class="${o.not ? '' : 'ok'}">${fmt(o.m)} m${o.not ? ` <span class="muted">· ${esc(o.not)}</span>` : ''}</td></tr>`).join('');
+  const kontrol = (data.kontrol || []).map(k => `<tr><td>${esc(k.ad)}</td><td>${fmt(k.olculen)} m ölçüldü · modelde ${fmt(k.model)} m <span class="${Math.abs(k.model / k.olculen - 1) < 0.05 ? 'ok' : 'warn'}">(${(k.model / k.olculen * 100 - 100).toFixed(1).replace('.', ',')} %)</span></td></tr>`).join('');
+  const teknik = (data.teknik || []).map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('');
+  const ref = (v.referans || []).map(r => `<tr><td>${esc(r.ad)}</td><td>${fmt(r.m)} m <span class="muted">· ${esc(r.rol)}</span></td></tr>`).join('');
+  $('panel').innerHTML = `
+    <span class="pill">SINIF ${cls.n} · ${esc(cls.t).toUpperCase()}</span>
+    <h1>${esc(bina.ad)}</h1><div class="sub">${esc(bina.alt)}</div>
+    <h2>Ölçüler</h2><table>${olcu}${kontrol}
+      <tr><td>Belirsizlik</td><td class="warn">${esc(data.belirsizlik || '–')}</td></tr></table>
+    <h2>Veri ayıklama</h2><table>
+      <tr><td>Gelen</td><td>${esc(v.dosya)}</td></tr>
+      <tr><td>Kullanılan</td><td>${esc(v.kullanilan)}</td></tr>
+      <tr><td>Elenen</td><td>${esc(v.elenen)}</td></tr></table>
+    <h2>Ölçek referansları (AR)</h2><table>${ref}</table>
+    <h2>Rekonstrüksiyon</h2><table>${teknik}</table>
+    <p class="note">Ölçek, telefonun AR ölçüm ekranındaki referans uzunluktan gelir. Bu bir geometrik ikizdir;
+      yapısal güvenlik değerlendirmesi içermez. Kapalı sınıflar henüz üretilmedi.</p>`;
+}
+
+const mat = new THREE.PointsMaterial({ size: 32, vertexColors: true, sizeAttenuation: true });
+let token = 0;
+async function select(b, c) {
+  const bina = reg.binalar.find(x => x.id === b) || reg.binalar[0];
+  if (!bina.siniflar[c]) c = Number(Object.keys(bina.siniflar)[0]);
+  cur = { b: bina.id, c };
+  history.replaceState(null, '', `?bina=${bina.id}&sinif=${c}`);
+  renderBldgs(); renderClasses(bina);
+  const cls = CLASSES.find(x => x.n === c), data = bina.siniflar[c];
+  renderPanel(bina, cls, data);
+  const my = ++token;
+  clearScene(); $('overlay').hidden = false; $('overlay').innerHTML = '<span>tarama yükleniyor…</span>'; $('tools').hidden = true;
+  try {
+    const g = await loadPly(data.model);
+    if (my !== token) return;
+    content.add(new THREE.Points(g, mat));
+    const [W, L, H] = data.kutu.map(x => x * 1000);
+    addBox(W, L, H); fit(W, L, H);
+    $('overlay').hidden = true; $('tools').hidden = false;
+  } catch (e) {
+    if (my === token) $('overlay').innerHTML = '<span>Model yüklenemedi.</span>';
+    console.error(e);
+  }
+}
+$('bldgs').addEventListener('click', e => { const t = e.target.closest('button'); if (t) select(t.dataset.b, cur.c); });
+$('classes').addEventListener('click', e => { const t = e.target.closest('button'); if (t && !t.disabled) select(cur.b, Number(t.dataset.c)); });
+$('rot').addEventListener('change', e => { controls.autoRotate = e.target.checked; });
+$('box').addEventListener('change', e => { boxGroup.visible = e.target.checked; });
+canvas.addEventListener('pointerdown', () => { controls.autoRotate = false; $('rot').checked = false; }, { once: true });
+
+function resize() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(stage); resize();
+const v = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  controls.update(); renderer.render(scene, camera);
+  const w = stage.clientWidth, h = stage.clientHeight;
+  for (const l of labels) {
+    v.copy(l.pos).project(camera);
+    l.el.style.display = (v.z < 1 && boxGroup.visible) ? '' : 'none';
+    l.el.style.left = ((v.x + 1) / 2 * w) + 'px'; l.el.style.top = ((1 - v.y) / 2 * h) + 'px';
+  }
+});
+select(cur.b, cur.c);
+</script>
+</body>
+</html>

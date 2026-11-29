@@ -1,0 +1,36 @@
+{
+  "binalar": [
+    {
+      "id": "konteyner",
+      "ad": "Konteyner",
+      "alt": "İki katlı prefabrik konteyner",
+      "veri": {
+        "dosya": "3 video, 3 fotoğraf, 3 AR ölçüm ekranı (WhatsApp)",
+        "kullanilan": "1 video · 159 / 177 kare",
+        "elenen": "2 kısa video ve 3 fotoğraf eşleşmedi; 3 ölçüm ekranı yalnız ölçek için",
+        "referans": [
+          { "ad": "Kapılı kısa cephe", "m": 2.89, "rol": "ölçek" },
+          { "ad": "Merdiven tarafı dikme arası", "m": 2.94, "rol": "kontrol (kısmi)" }
+        ]
+      },
+      "siniflar": {
+        "3": {
+          "model": "data/konteyner/model.ply",
+          "olcu": [
+            { "ad": "Kısa cephe", "m": 2.89, "not": "referans" },
+            { "ad": "Uzun cephe", "m": 6.83 },
+            { "ad": "Toplam yükseklik", "m": 6.32 }
+          ],
+          "kutu": [2.89, 6.83, 6.32],
+          "belirsizlik": "± %4 · uzun kenar sahada ölçülmedi",
+          "teknik": [
+            ["Seyrek reproj.", "0,54 px"],
+            ["Yoğun nokta", "799.671"],
+            ["Cepheler arası açı", "89,0°"],
+            ["Gösterilen nokta", "70.000"]
+          ]
+        }
+      }
+    }
+  ]
+}

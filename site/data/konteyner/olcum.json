@@ -1,0 +1,17 @@
+{
+ "genislik_m": 2.89,
+ "uzunluk_m": 6.828173613409037,
+ "yukseklik_m": 6.324130081405846,
+ "olcek_m_per_birim": 1.6308280447314352,
+ "kutu": [
+  2.89,
+  6.828173613409037,
+  6.324130081405846
+ ],
+ "nokta_konteyner": 70000,
+ "nokta_cevre": 35000,
+ "yogun_toplam": 799671,
+ "kare": "159 / 177",
+ "seyrek_reproj_px": 0.54,
+ "cephe_acisi_derece": 89.0
+}
