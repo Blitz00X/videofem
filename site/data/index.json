@@ -31,6 +31,74 @@
           ]
         }
       }
+    },
+    {
+      "id": "wc",
+      "ad": "WC binası",
+      "alt": "Tek katlı sahil WC binası, gabion duvarlı",
+      "veri": {
+        "dosya": "3 video, 21 fotoğraf (3'ü AR ölçüm ekranı) (WhatsApp)",
+        "kullanilan": "2 video + fotoğraflar · 63 / 111 görüntü",
+        "elenen": "Giriş tarafı videosu ayrı parçada kaldı; video kareleri yarıya indirildi; 3 ölçüm ekranı yalnız ölçek için; öndeki çim ve çalı bandı kırpıldı",
+        "referans": [
+          { "ad": "Pencereli uzun cephe", "m": 9.68, "rol": "ölçek" },
+          { "ad": "Deniz tarafı kısa cephe", "m": 5.4, "rol": "derinlik (modelde görülmüyor)" }
+        ]
+      },
+      "siniflar": {
+        "3": {
+          "model": "data/wc/model.ply",
+          "olcu": [
+            { "ad": "Uzun cephe", "m": 9.68, "not": "referans" },
+            { "ad": "Kısa cephe", "m": 5.4, "not": "AR; modelde 4,08 m görülüyor" },
+            { "ad": "Yükseklik (saçak üstü)", "m": 2.2 }
+          ],
+          "kutu": [5.4, 9.68, 2.2],
+          "belirsizlik": "Arka cephe çekimde yok; yükseklik düşük tahmin olabilir",
+          "teknik": [
+            ["Seyrek reproj.", "0,47 px"],
+            ["Yoğun nokta", "336.448"],
+            ["Cepheler arası açı", "87,1°"],
+            ["Gösterilen nokta", "36.724"]
+          ]
+        }
+      }
+    },
+    {
+      "id": "trafo",
+      "ad": "Trafo köşkü",
+      "alt": "Prefabrik elektrik trafo köşkü",
+      "veri": {
+        "dosya": "3 video, 12 fotoğraf (2'si AR ölçüm ekranı) (WhatsApp)",
+        "kullanilan": "3 video + 10 fotoğraf · 118 / 118 görüntü",
+        "elenen": "Hiçbir görüntü elenmedi; 2 ölçüm ekranı yalnız ölçek için; çatıya sarkan ağaç dalları kırpıldı",
+        "referans": [
+          { "ad": "TR kapılı uzun cephe", "m": 4.49, "rol": "ölçek (ortak)" },
+          { "ad": "O.G. kapılı kısa cephe", "m": 2.3, "rol": "ölçek (ortak)" }
+        ]
+      },
+      "siniflar": {
+        "3": {
+          "model": "data/trafo/model.ply",
+          "olcu": [
+            { "ad": "Uzun cephe", "m": 4.22 },
+            { "ad": "Kısa cephe", "m": 2.44 },
+            { "ad": "Yükseklik (çatı kenarı)", "m": 2.76 }
+          ],
+          "kontrol": [
+            { "ad": "Uzun cephe · AR", "olculen": 4.49, "model": 4.22 },
+            { "ad": "Kısa cephe · AR", "olculen": 2.3, "model": 2.44 }
+          ],
+          "kutu": [2.44, 4.22, 2.76],
+          "belirsizlik": "± %6 · iki AR ölçüsü birbiriyle tam uyuşmuyor; ölçek ikisine birlikte uyduruldu",
+          "teknik": [
+            ["Seyrek reproj.", "0,50 px"],
+            ["Yoğun nokta", "789.939"],
+            ["Cepheler arası açı", "89,8°"],
+            ["Gösterilen nokta", "63.633"]
+          ]
+        }
+      }
     }
   ]
 }
