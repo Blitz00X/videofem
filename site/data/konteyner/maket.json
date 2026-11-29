@@ -1,0 +1,37 @@
+{
+  "kaynak": "Claude · geometrik ikizin cephe ön görünüşleri (0,5 m ızgara) + video kareleri",
+  "kutu": [2.89, 6.83, 6.32],
+  "kutular": [
+    { "ad": "alt modül", "x": [0, 2.89], "y": [0, 6.83], "z": [0.15, 3.05], "renk": "#d9dbd6" },
+    { "ad": "üst modül", "x": [0, 2.89], "y": [0, 6.83], "z": [3.25, 6.17], "renk": "#d9dbd6" },
+    { "ad": "taban kirişi", "x": [-0.03, 2.92], "y": [-0.03, 6.86], "z": [0, 0.15], "renk": "#3f4a52" },
+    { "ad": "ara kiriş", "x": [-0.03, 2.92], "y": [-0.03, 6.86], "z": [3.05, 3.25], "renk": "#3f4a52" },
+    { "ad": "üst kiriş", "x": [-0.03, 2.92], "y": [-0.03, 6.86], "z": [6.17, 6.32], "renk": "#3f4a52" },
+    { "ad": "köşe dikmesi", "x": [2.76, 2.92], "y": [-0.03, 0.13], "z": [0, 6.32], "renk": "#3f4a52" },
+    { "ad": "köşe dikmesi", "x": [2.76, 2.92], "y": [6.70, 6.86], "z": [0, 6.32], "renk": "#3f4a52" },
+    { "ad": "köşe dikmesi", "x": [-0.03, 0.13], "y": [-0.03, 0.13], "z": [0, 6.32], "renk": "#3f4a52" },
+    { "ad": "köşe dikmesi", "x": [-0.03, 0.13], "y": [6.70, 6.86], "z": [0, 6.32], "renk": "#3f4a52" },
+    { "ad": "ara dikme", "x": [2.80, 2.92], "y": [2.55, 2.70], "z": [0, 6.32], "renk": "#3f4a52" },
+    { "ad": "ara dikme", "x": [2.80, 2.92], "y": [4.40, 4.55], "z": [0, 6.32], "renk": "#3f4a52" },
+    { "ad": "merdiven sahanlığı", "x": [0, 1.0], "y": [-1.05, 0], "z": [3.0, 3.12], "renk": "#3f4a52" },
+    { "ad": "sahanlık dikmesi", "x": [0.02, 0.10], "y": [-1.05, -0.97], "z": [0, 3.0], "renk": "#3f4a52" },
+    { "ad": "sahanlık dikmesi", "x": [0.90, 0.98], "y": [-1.05, -0.97], "z": [0, 3.0], "renk": "#3f4a52" },
+    { "ad": "korkuluk", "x": [0, 1.0], "y": [-1.07, -1.03], "z": [3.12, 4.10], "renk": "#3f4a52" }
+  ],
+  "merdivenler": [
+    { "ad": "çelik merdiven", "bas": [2.85, -0.55, 0], "son": [1.0, -0.55, 3.0], "genislik": 0.9, "renk": "#56616a" }
+  ],
+  "acikliklar": [
+    { "ad": "pencere (alt)", "cephe": "xW", "u": [2.90, 3.75], "v": [1.15, 2.15], "renk": "#2c3440" },
+    { "ad": "pencere (alt)", "cephe": "xW", "u": [4.85, 5.60], "v": [1.15, 2.15], "renk": "#2c3440" },
+    { "ad": "kapı (alt)", "cephe": "xW", "u": [5.90, 6.65], "v": [0.15, 2.25], "renk": "#c9ccc9" },
+    { "ad": "pencere (üst)", "cephe": "xW", "u": [1.00, 1.90], "v": [4.35, 5.30], "renk": "#2c3440" },
+    { "ad": "pencere (üst)", "cephe": "xW", "u": [5.00, 5.90], "v": [4.30, 5.25], "renk": "#2c3440" },
+    { "ad": "çift kanat kapı (alt)", "cephe": "yL", "u": [0.25, 2.65], "v": [0.15, 2.75], "renk": "#3e5568" },
+    { "ad": "kapı (üst, merdiven)", "cephe": "y0", "u": [0.15, 1.00], "v": [3.25, 5.35], "renk": "#c9ccc9" }
+  ],
+  "notlar": [
+    "Ölçüler geometrik ikizden (kısa cephe 2,89 m AR, ± %4); eleman yerleri cephe ön görünüşlerinden.",
+    "Afişler (YES pankartları) geçici olduğu için maket dışı; merdiven çizgisi yaklaşık."
+  ]
+}

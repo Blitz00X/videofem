@@ -1,0 +1,25 @@
+{
+  "kaynak": "Claude · geometrik ikizin cephe ön görünüşleri (0,5 m ızgara) + 18 fotoğraf",
+  "kutu": [5.4, 9.68, 2.0],
+  "kutular": [
+    { "ad": "gövde", "x": [0, 5.4], "y": [0, 9.68], "z": [0, 1.52], "renk": "#ebe6d8" },
+    { "ad": "saçak bandı", "x": [-0.22, 5.62], "y": [-0.22, 9.90], "z": [1.52, 1.95], "renk": "#b79c9a" },
+    { "ad": "çatı", "x": [-0.18, 5.58], "y": [-0.18, 9.86], "z": [1.95, 2.0], "renk": "#9f8584" },
+    { "ad": "gabyon köşe (sağ)", "x": [4.65, 5.45], "y": [8.90, 9.70], "z": [0, 1.52], "renk": "#9a9286" },
+    { "ad": "gabyon köşe (sol)", "x": [4.75, 5.45], "y": [-0.02, 0.62], "z": [0, 1.52], "renk": "#9a9286" },
+    { "ad": "gabyon (deniz tarafı)", "x": [3.50, 5.30], "y": [9.62, 9.98], "z": [0, 1.52], "renk": "#9a9286" }
+  ],
+  "acikliklar": [
+    { "ad": "pencere", "cephe": "xW", "u": [1.75, 2.30], "v": [0.45, 1.25], "renk": "#3a2c22" },
+    { "ad": "pencere", "cephe": "xW", "u": [4.50, 5.02], "v": [0.45, 1.22], "renk": "#3a2c22" },
+    { "ad": "pencere", "cephe": "xW", "u": [7.45, 8.00], "v": [0.55, 1.30], "renk": "#3a2c22" },
+    { "ad": "sayaç kutusu", "cephe": "xW", "u": [3.92, 4.18], "v": [0.80, 1.10], "renk": "#a6abad", "derinlik": 0.08 },
+    { "ad": "yağmur borusu", "cephe": "xW", "u": [5.82, 5.90], "v": [0.0, 1.52], "renk": "#cfd2d2", "derinlik": 0.08 },
+    { "ad": "su borusu", "cephe": "xW", "u": [7.40, 8.00], "v": [0.0, 0.55], "renk": "#c9ccca", "derinlik": 0.25 },
+    { "ad": "mavi kaplama panel", "cephe": "yL", "u": [1.90, 3.80], "v": [0.30, 1.50], "renk": "#9db6c6" }
+  ],
+  "notlar": [
+    "Uzun cephe 9,68 m ve derinlik 5,4 m AR ölçümünden; giriş cephesi (y=0) çekimde yok, boş bırakıldı.",
+    "Duvar yüksekliği (saçak altı ~1,5 m) geometrik ikizden; bir WC için düşük, sahada doğrulanmalı."
+  ]
+}

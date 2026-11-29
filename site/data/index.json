@@ -9,25 +9,107 @@
         "kullanilan": "1 video · 159 / 177 kare",
         "elenen": "2 kısa video ve 3 fotoğraf eşleşmedi; 3 ölçüm ekranı yalnız ölçek için",
         "referans": [
-          { "ad": "Kapılı kısa cephe", "m": 2.89, "rol": "ölçek" },
-          { "ad": "Merdiven tarafı dikme arası", "m": 2.94, "rol": "kontrol (kısmi)" }
+          {
+            "ad": "Kapılı kısa cephe",
+            "m": 2.89,
+            "rol": "ölçek"
+          },
+          {
+            "ad": "Merdiven tarafı dikme arası",
+            "m": 2.94,
+            "rol": "kontrol (kısmi)"
+          }
         ]
       },
       "siniflar": {
+        "2": {
+          "maket": "data/konteyner/maket.json",
+          "bulut": "data/konteyner/model.ply",
+          "kutu": [
+            2.89,
+            6.83,
+            6.32
+          ],
+          "olcu": [
+            {
+              "ad": "Kısa cephe",
+              "m": 2.89,
+              "not": "referans"
+            },
+            {
+              "ad": "Uzun cephe",
+              "m": 6.83
+            },
+            {
+              "ad": "Toplam yükseklik",
+              "m": 6.32
+            }
+          ],
+          "kontrol": [],
+          "belirsizlik": "Ölçüler geometrik ikizden; eleman yerleri ± 10 cm (ön görünüşten okuma)",
+          "teknik": [
+            [
+              "Maketi kuran",
+              "Claude (LLM)"
+            ],
+            [
+              "Girdi",
+              "Sınıf 3 ölçüleri + 4 cephe ön görünüşü + fotoğraflar"
+            ],
+            [
+              "Kütle / açıklık",
+              "15 kütle · 7 açıklık · 1 merdiven"
+            ],
+            [
+              "Çıktı",
+              "parametrik JSON (yeniden üretilebilir)"
+            ]
+          ],
+          "notlar": [
+            "Ölçüler geometrik ikizden (kısa cephe 2,89 m AR, ± %4); eleman yerleri cephe ön görünüşlerinden.",
+            "Afişler (YES pankartları) geçici olduğu için maket dışı; merdiven çizgisi yaklaşık."
+          ]
+        },
         "3": {
           "model": "data/konteyner/model.ply",
           "olcu": [
-            { "ad": "Kısa cephe", "m": 2.89, "not": "referans" },
-            { "ad": "Uzun cephe", "m": 6.83 },
-            { "ad": "Toplam yükseklik", "m": 6.32 }
+            {
+              "ad": "Kısa cephe",
+              "m": 2.89,
+              "not": "referans"
+            },
+            {
+              "ad": "Uzun cephe",
+              "m": 6.83
+            },
+            {
+              "ad": "Toplam yükseklik",
+              "m": 6.32
+            }
           ],
-          "kutu": [2.89, 6.83, 6.32],
+          "kutu": [
+            2.89,
+            6.83,
+            6.32
+          ],
           "belirsizlik": "± %4 · uzun kenar sahada ölçülmedi",
           "teknik": [
-            ["Seyrek reproj.", "0,54 px"],
-            ["Yoğun nokta", "799.671"],
-            ["Cepheler arası açı", "89,0°"],
-            ["Gösterilen nokta", "70.000"]
+            [
+              "Seyrek reproj.",
+              "0,54 px"
+            ],
+            [
+              "Yoğun nokta",
+              "799.671"
+            ],
+            [
+              "Cepheler arası açı",
+              "89,0°"
+            ],
+            [
+              "Gösterilen nokta",
+              "70.000"
+            ]
           ]
         }
       }
@@ -41,25 +123,109 @@
         "kullanilan": "2 video + fotoğraflar · 63 / 111 görüntü",
         "elenen": "Giriş tarafı videosu ayrı parçada kaldı; video kareleri yarıya indirildi; 3 ölçüm ekranı yalnız ölçek için; öndeki çim ve çalı bandı kırpıldı",
         "referans": [
-          { "ad": "Pencereli uzun cephe", "m": 9.68, "rol": "ölçek" },
-          { "ad": "Deniz tarafı kısa cephe", "m": 5.4, "rol": "derinlik (modelde görülmüyor)" }
+          {
+            "ad": "Pencereli uzun cephe",
+            "m": 9.68,
+            "rol": "ölçek"
+          },
+          {
+            "ad": "Deniz tarafı kısa cephe",
+            "m": 5.4,
+            "rol": "derinlik (modelde görülmüyor)"
+          }
         ]
       },
       "siniflar": {
+        "2": {
+          "maket": "data/wc/maket.json",
+          "bulut": "data/wc/model.ply",
+          "kutu": [
+            5.4,
+            9.68,
+            2.0
+          ],
+          "olcu": [
+            {
+              "ad": "Uzun cephe",
+              "m": 9.68,
+              "not": "referans"
+            },
+            {
+              "ad": "Kısa cephe",
+              "m": 5.4,
+              "not": "AR; modelde 4,08 m görülüyor"
+            },
+            {
+              "ad": "Yükseklik (saçak üstü)",
+              "m": 2.2
+            }
+          ],
+          "kontrol": [],
+          "belirsizlik": "Ölçüler geometrik ikizden; eleman yerleri ± 10 cm (ön görünüşten okuma)",
+          "teknik": [
+            [
+              "Maketi kuran",
+              "Claude (LLM)"
+            ],
+            [
+              "Girdi",
+              "Sınıf 3 ölçüleri + 4 cephe ön görünüşü + fotoğraflar"
+            ],
+            [
+              "Kütle / açıklık",
+              "6 kütle · 7 açıklık"
+            ],
+            [
+              "Çıktı",
+              "parametrik JSON (yeniden üretilebilir)"
+            ]
+          ],
+          "notlar": [
+            "Uzun cephe 9,68 m ve derinlik 5,4 m AR ölçümünden; giriş cephesi (y=0) çekimde yok, boş bırakıldı.",
+            "Duvar yüksekliği (saçak altı ~1,5 m) geometrik ikizden; bir WC için düşük, sahada doğrulanmalı."
+          ]
+        },
         "3": {
           "model": "data/wc/model.ply",
           "olcu": [
-            { "ad": "Uzun cephe", "m": 9.68, "not": "referans" },
-            { "ad": "Kısa cephe", "m": 5.4, "not": "AR; modelde 4,08 m görülüyor" },
-            { "ad": "Yükseklik (saçak üstü)", "m": 2.2 }
+            {
+              "ad": "Uzun cephe",
+              "m": 9.68,
+              "not": "referans"
+            },
+            {
+              "ad": "Kısa cephe",
+              "m": 5.4,
+              "not": "AR; modelde 4,08 m görülüyor"
+            },
+            {
+              "ad": "Yükseklik (saçak üstü)",
+              "m": 2.2
+            }
           ],
-          "kutu": [5.4, 9.68, 2.2],
+          "kutu": [
+            5.4,
+            9.68,
+            2.2
+          ],
           "belirsizlik": "Arka cephe çekimde yok; yükseklik düşük tahmin olabilir",
           "teknik": [
-            ["Seyrek reproj.", "0,47 px"],
-            ["Yoğun nokta", "336.448"],
-            ["Cepheler arası açı", "87,1°"],
-            ["Gösterilen nokta", "36.724"]
+            [
+              "Seyrek reproj.",
+              "0,47 px"
+            ],
+            [
+              "Yoğun nokta",
+              "336.448"
+            ],
+            [
+              "Cepheler arası açı",
+              "87,1°"
+            ],
+            [
+              "Gösterilen nokta",
+              "36.724"
+            ]
           ]
         }
       }
@@ -73,29 +239,128 @@
         "kullanilan": "3 video + 10 fotoğraf · 118 / 118 görüntü",
         "elenen": "Hiçbir görüntü elenmedi; 2 ölçüm ekranı yalnız ölçek için; çatıya sarkan ağaç dalları kırpıldı",
         "referans": [
-          { "ad": "TR kapılı uzun cephe", "m": 4.49, "rol": "ölçek (ortak)" },
-          { "ad": "O.G. kapılı kısa cephe", "m": 2.3, "rol": "ölçek (ortak)" }
+          {
+            "ad": "TR kapılı uzun cephe",
+            "m": 4.49,
+            "rol": "ölçek (ortak)"
+          },
+          {
+            "ad": "O.G. kapılı kısa cephe",
+            "m": 2.3,
+            "rol": "ölçek (ortak)"
+          }
         ]
       },
       "siniflar": {
+        "2": {
+          "maket": "data/trafo/maket.json",
+          "bulut": "data/trafo/model.ply",
+          "kutu": [
+            2.44,
+            4.22,
+            2.78
+          ],
+          "olcu": [
+            {
+              "ad": "Uzun cephe",
+              "m": 4.22
+            },
+            {
+              "ad": "Kısa cephe",
+              "m": 2.44
+            },
+            {
+              "ad": "Yükseklik (çatı kenarı)",
+              "m": 2.76
+            }
+          ],
+          "kontrol": [
+            {
+              "ad": "Uzun cephe · AR",
+              "olculen": 4.49,
+              "model": 4.22
+            },
+            {
+              "ad": "Kısa cephe · AR",
+              "olculen": 2.3,
+              "model": 2.44
+            }
+          ],
+          "belirsizlik": "Ölçüler geometrik ikizden; eleman yerleri ± 10 cm (ön görünüşten okuma)",
+          "teknik": [
+            [
+              "Maketi kuran",
+              "Claude (LLM)"
+            ],
+            [
+              "Girdi",
+              "Sınıf 3 ölçüleri + 4 cephe ön görünüşü + fotoğraflar"
+            ],
+            [
+              "Kütle / açıklık",
+              "3 kütle · 13 açıklık"
+            ],
+            [
+              "Çıktı",
+              "parametrik JSON (yeniden üretilebilir)"
+            ]
+          ],
+          "notlar": [
+            "Ölçüler geometrik ikizden (± %6); eleman yerleri cephe ön görünüşlerinden okundu.",
+            "Graffiti, çıkartmalar ve sarkan dallar maket dışı bırakıldı."
+          ]
+        },
         "3": {
           "model": "data/trafo/model.ply",
           "olcu": [
-            { "ad": "Uzun cephe", "m": 4.22 },
-            { "ad": "Kısa cephe", "m": 2.44 },
-            { "ad": "Yükseklik (çatı kenarı)", "m": 2.76 }
+            {
+              "ad": "Uzun cephe",
+              "m": 4.22
+            },
+            {
+              "ad": "Kısa cephe",
+              "m": 2.44
+            },
+            {
+              "ad": "Yükseklik (çatı kenarı)",
+              "m": 2.76
+            }
           ],
           "kontrol": [
-            { "ad": "Uzun cephe · AR", "olculen": 4.49, "model": 4.22 },
-            { "ad": "Kısa cephe · AR", "olculen": 2.3, "model": 2.44 }
+            {
+              "ad": "Uzun cephe · AR",
+              "olculen": 4.49,
+              "model": 4.22
+            },
+            {
+              "ad": "Kısa cephe · AR",
+              "olculen": 2.3,
+              "model": 2.44
+            }
           ],
-          "kutu": [2.44, 4.22, 2.76],
+          "kutu": [
+            2.44,
+            4.22,
+            2.76
+          ],
           "belirsizlik": "± %6 · iki AR ölçüsü birbiriyle tam uyuşmuyor; ölçek ikisine birlikte uyduruldu",
           "teknik": [
-            ["Seyrek reproj.", "0,50 px"],
-            ["Yoğun nokta", "789.939"],
-            ["Cepheler arası açı", "89,8°"],
-            ["Gösterilen nokta", "63.633"]
+            [
+              "Seyrek reproj.",
+              "0,50 px"
+            ],
+            [
+              "Yoğun nokta",
+              "789.939"
+            ],
+            [
+              "Cepheler arası açı",
+              "89,8°"
+            ],
+            [
+              "Gösterilen nokta",
+              "63.633"
+            ]
           ]
         }
       }

@@ -1,0 +1,28 @@
+{
+  "kaynak": "Claude · geometrik ikizin cephe ön görünüşleri (0,5 m ızgara) + 10 fotoğraf",
+  "kutu": [2.44, 4.22, 2.78],
+  "kutular": [
+    { "ad": "kaide", "x": [-0.03, 2.47], "y": [-0.03, 4.25], "z": [0, 0.12], "renk": "#8c877c" },
+    { "ad": "gövde", "x": [0, 2.44], "y": [0, 4.22], "z": [0.12, 2.62], "renk": "#e3c58c" },
+    { "ad": "çatı döşemesi", "x": [-0.08, 2.52], "y": [-0.08, 4.30], "z": [2.62, 2.78], "renk": "#9b5633" }
+  ],
+  "acikliklar": [
+    { "ad": "TR kapı sol kanat", "cephe": "xW", "u": [0.80, 1.86], "v": [0.12, 2.50], "renk": "#cdd2d4" },
+    { "ad": "TR kapı sağ kanat", "cephe": "xW", "u": [1.89, 2.95], "v": [0.12, 2.50], "renk": "#cdd2d4" },
+    { "ad": "panjur", "cephe": "xW", "u": [1.00, 1.70], "v": [0.28, 1.18], "renk": "#7b8287", "derinlik": 0.06 },
+    { "ad": "panjur", "cephe": "xW", "u": [2.06, 2.76], "v": [0.28, 1.18], "renk": "#7b8287", "derinlik": 0.06 },
+    { "ad": "uyarı levhası", "cephe": "xW", "u": [1.70, 1.86], "v": [1.75, 1.95], "renk": "#f2c418", "derinlik": 0.06 },
+    { "ad": "uyarı levhası", "cephe": "xW", "u": [2.72, 2.88], "v": [1.75, 1.95], "renk": "#f2c418", "derinlik": 0.06 },
+    { "ad": "üst havalandırma panjuru", "cephe": "x0", "u": [1.00, 2.50], "v": [2.00, 2.55], "renk": "#7b8287" },
+    { "ad": "O.G. kapı sol kanat", "cephe": "y0", "u": [0.20, 1.20], "v": [0.12, 2.45], "renk": "#cdd2d4" },
+    { "ad": "O.G. kapı sağ kanat", "cephe": "y0", "u": [1.23, 2.23], "v": [0.12, 2.45], "renk": "#cdd2d4" },
+    { "ad": "uyarı levhası", "cephe": "y0", "u": [0.62, 0.78], "v": [1.75, 1.95], "renk": "#f2c418", "derinlik": 0.06 },
+    { "ad": "uyarı levhası", "cephe": "y0", "u": [1.62, 1.78], "v": [1.75, 1.95], "renk": "#f2c418", "derinlik": 0.06 },
+    { "ad": "kapı sol kanat", "cephe": "yL", "u": [0.30, 1.25], "v": [0.12, 2.50], "renk": "#cdd2d4" },
+    { "ad": "kapı sağ kanat", "cephe": "yL", "u": [1.28, 2.23], "v": [0.12, 2.50], "renk": "#cdd2d4" }
+  ],
+  "notlar": [
+    "Ölçüler geometrik ikizden (± %6); eleman yerleri cephe ön görünüşlerinden okundu.",
+    "Graffiti, çıkartmalar ve sarkan dallar maket dışı bırakıldı."
+  ]
+}

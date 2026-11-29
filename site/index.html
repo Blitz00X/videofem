@@ -92,6 +92,7 @@
     <div class="tools" id="tools" hidden>
       <label><input type="checkbox" id="rot" checked> Döndür</label>
       <label><input type="checkbox" id="box" checked> Ölçü kutusu</label>
+      <label id="ovl-wrap" hidden><input type="checkbox" id="ovl"> Nokta bulutu</label>
     </div>
     <div id="overlay"><span>yükleniyor…</span></div>
     <div class="hint">sürükle: döndür · tekerlek: yakınlaş · sağ tık: kaydır</div>
@@ -106,7 +107,7 @@ import { PLYLoader } from './vendor/PLYLoader.js';
 
 const CLASSES = [
   { n: 1, t: 'Görsel temsil', s: 'Üretken YZ benzeri', need: 'Tek fotoğraftan üretken 3B model. Ölçü yok; henüz üretilmedi.' },
-  { n: 2, t: 'Yaklaşık temsil', s: 'YZ gördüğünü modeller', need: 'Claude fotoğraflardan parametrik model kurar (göz kararı ölçü). Henüz üretilmedi.' },
+  { n: 2, t: 'Yaklaşık temsil+', s: 'İkiz ölçüsü + YZ maketi', need: 'Geometrik ikizin ölçüleri ve cephe görünüşleri üzerinden Claude temiz bir maket kurar.' },
   { n: 3, t: 'Geometrik ikiz', s: 'Fotogrametri, ölçülü', need: 'Bina etrafında video + 1 referans ölçü.' },
   { n: 4, t: 'Anlamsal ikiz', s: 'Duvar, pencere, kapı', need: 'Geometrik ikiz + eleman etiketleme. Henüz üretilmedi.' },
   { n: 5, t: 'Analitik ikiz', s: 'FEM yapısal analiz', need: 'Geometri + malzeme, mesnet, yük. Bu binalar için henüz yok.' },
@@ -130,6 +131,9 @@ controls.autoRotate = true; controls.autoRotateSpeed = 0.7;
 const grid = new THREE.GridHelper(40000, 40, 0x2c4448, 0x1b282b);
 grid.rotation.x = Math.PI / 2; grid.material.opacity = 0.4; grid.material.transparent = true; scene.add(grid);
 const content = new THREE.Group(); scene.add(content);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x3a4446, 1.6));
+const sun = new THREE.DirectionalLight(0xfff3e0, 1.8); sun.position.set(6000, -9000, 12000); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xbfd8ff, 0.6); fill.position.set(-8000, 6000, 4000); scene.add(fill);
 const boxGroup = new THREE.Group(); scene.add(boxGroup);
 const loader = new PLYLoader();
 const cache = new Map();
@@ -195,11 +199,48 @@ function renderPanel(bina, cls, data) {
       <tr><td>Elenen</td><td>${esc(v.elenen)}</td></tr></table>
     <h2>Ölçek referansları (AR)</h2><table>${ref}</table>
     <h2>Rekonstrüksiyon</h2><table>${teknik}</table>
-    <p class="note">Ölçek, telefonun AR ölçüm ekranındaki referans uzunluktan gelir. Bu bir geometrik ikizdir;
-      yapısal güvenlik değerlendirmesi içermez. Kapalı sınıflar henüz üretilmedi.</p>`;
+    ${(data.notlar || []).map(n => `<p class="note">${esc(n)}</p>`).join('')}
+    <p class="note">Ölçek, telefonun AR ölçüm ekranındaki referans uzunluktan gelir. Yapısal güvenlik
+      değerlendirmesi içermez. Kapalı sınıflar henüz üretilmedi.</p>`;
 }
 
 const mat = new THREE.PointsMaterial({ size: 32, vertexColors: true, sizeAttenuation: true });
+const matOvl = new THREE.PointsMaterial({ size: 26, color: 0xbcf179, sizeAttenuation: true, transparent: true, opacity: 0.55, depthWrite: false });
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x1a2224, transparent: true, opacity: 0.55 });
+const matCache = new Map();
+const solid = (hex) => matCache.get(hex) || (matCache.set(hex, new THREE.MeshStandardMaterial({ color: hex, roughness: 0.85, metalness: 0.02 })), matCache.get(hex));
+const fetchJson = (url) => cache.get(url) || (cache.set(url, fetch(url, { cache: 'no-cache' }).then(r => r.json())), cache.get(url));
+
+// maket: metre cinsinden JSON -> mm cinsinden katı kutular
+function addBlock(g, x0, x1, y0, y1, z0, z1, hex) {
+  const geo = new THREE.BoxGeometry((x1 - x0) * 1000, (y1 - y0) * 1000, (z1 - z0) * 1000);
+  const m = new THREE.Mesh(geo, solid(hex));
+  m.position.set((x0 + x1) * 500, (y0 + y1) * 500, (z0 + z1) * 500); g.add(m);
+  const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat); e.position.copy(m.position); g.add(e);
+}
+function buildMaket(spec) {
+  const g = new THREE.Group(); const [W, L] = spec.kutu;
+  for (const k of spec.kutular || []) addBlock(g, k.x[0], k.x[1], k.y[0], k.y[1], k.z[0], k.z[1], k.renk);
+  for (const a of spec.acikliklar || []) {
+    const d = a.derinlik ?? 0.04, [u0, u1] = a.u, [v0, v1] = a.v;
+    if (a.cephe === 'xW') addBlock(g, W - 0.01, W + d, u0, u1, v0, v1, a.renk);
+    else if (a.cephe === 'x0') addBlock(g, -d, 0.01, L - u1, L - u0, v0, v1, a.renk);
+    else if (a.cephe === 'y0') addBlock(g, u0, u1, -d, 0.01, v0, v1, a.renk);
+    else if (a.cephe === 'yL') addBlock(g, W - u1, W - u0, L - 0.01, L + d, v0, v1, a.renk);
+  }
+  for (const s of spec.merdivenler || []) {
+    const [bx, by, bz] = s.bas, [ex, ey, ez] = s.son, n = Math.max(2, Math.round((ez - bz) / 0.19));
+    const len = Math.hypot(ex - bx, ey - by), ux = (ex - bx) / len, uy = (ey - by) / len, hw = s.genislik / 2;
+    for (let i = 0; i < n; i++) {
+      const t0 = i / n, t1 = (i + 1) / n, z = bz + (ez - bz) * t1;
+      const cx0 = bx + (ex - bx) * t0, cy0 = by + (ey - by) * t0, cx1 = bx + (ex - bx) * t1, cy1 = by + (ey - by) * t1;
+      const xs = [cx0 - uy * hw, cx0 + uy * hw, cx1 - uy * hw, cx1 + uy * hw], ys = [cy0 + ux * hw, cy0 - ux * hw, cy1 + ux * hw, cy1 - ux * hw];
+      addBlock(g, Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys), z - 0.05, z, s.renk);
+    }
+  }
+  return g;
+}
+let ovlObj = null;
 let token = 0;
 async function select(b, c) {
   const bina = reg.binalar.find(x => x.id === b) || reg.binalar[0];
@@ -211,10 +252,18 @@ async function select(b, c) {
   renderPanel(bina, cls, data);
   const my = ++token;
   clearScene(); $('overlay').hidden = false; $('overlay').innerHTML = '<span>tarama yükleniyor…</span>'; $('tools').hidden = true;
+  $('ovl-wrap').hidden = !data.maket; ovlObj = null;
   try {
-    const g = await loadPly(data.model);
-    if (my !== token) return;
-    content.add(new THREE.Points(g, mat));
+    if (data.maket) {
+      const [spec, g] = await Promise.all([fetchJson(data.maket), data.bulut ? loadPly(data.bulut) : null]);
+      if (my !== token) return;
+      content.add(buildMaket(spec));
+      if (g) { ovlObj = new THREE.Points(g, matOvl); ovlObj.visible = $('ovl').checked; content.add(ovlObj); }
+    } else {
+      const g = await loadPly(data.model);
+      if (my !== token) return;
+      content.add(new THREE.Points(g, mat));
+    }
     const [W, L, H] = data.kutu.map(x => x * 1000);
     addBox(W, L, H); fit(W, L, H);
     $('overlay').hidden = true; $('tools').hidden = false;
@@ -227,6 +276,7 @@ $('bldgs').addEventListener('click', e => { const t = e.target.closest('button')
 $('classes').addEventListener('click', e => { const t = e.target.closest('button'); if (t && !t.disabled) select(cur.b, Number(t.dataset.c)); });
 $('rot').addEventListener('change', e => { controls.autoRotate = e.target.checked; });
 $('box').addEventListener('change', e => { boxGroup.visible = e.target.checked; });
+$('ovl').addEventListener('change', e => { if (ovlObj) ovlObj.visible = e.target.checked; });
 canvas.addEventListener('pointerdown', () => { controls.autoRotate = false; $('rot').checked = false; }, { once: true });
 
 function resize() {
