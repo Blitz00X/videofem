@@ -44,6 +44,14 @@
   #classes[hidden]{display:none}
   #scan-section{display:flex;flex-direction:column;min-height:0;grid-row:2 / 4;overflow:hidden;background:var(--bg)}
   #scan-section[hidden]{display:none}
+  .scan-mode-bar{display:flex;align-items:center;gap:8px;padding:8px 18px;background:#111a1c;border-bottom:1px solid var(--line-soft);flex:0 0 auto;flex-wrap:wrap}
+  .scan-mode-bar button{appearance:none;border:1px solid var(--line);background:var(--panel-2);color:var(--ink-2);
+    padding:7px 14px;border-radius:10px;cursor:pointer;font-size:13px;font-weight:600;transition:border-color .15s,background .15s,color .15s}
+  .scan-mode-bar button:hover{color:var(--ink);border-color:#4b6763}
+  .scan-mode-bar button[aria-selected="true"]{background:#243235;border-color:var(--accent);color:var(--accent)}
+  .scan-mode-bar .mode-hint{margin-left:auto;font-size:12px;color:var(--ink-3)}
+  .scan-pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:auto}
+  .scan-pane[hidden]{display:none}
   #stage{flex:1;position:relative;min-width:0}
   canvas{display:block;width:100%;height:100%}
   #overlay{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-2);font-size:13px;text-align:center;padding:24px;
@@ -82,6 +90,7 @@
   }
 </style>
 <link rel="stylesheet" href="./capture/scan-ui.css" />
+<link rel="stylesheet" href="./scale-graph/scale-graph-ui.css" />
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
 </head>
 <body>
@@ -104,13 +113,22 @@
   </div>
   <aside id="panel"></aside>
 </main>
-<section id="scan-section" hidden aria-label="Kamera ile Tarama"></section>
+<section id="scan-section" hidden aria-label="Kamera ile Tarama">
+  <div class="scan-mode-bar" role="tablist" aria-label="Kamera modu">
+    <button type="button" id="mode-bina" role="tab" aria-selected="true" data-cam-mode="bina">Mod 1 · Bina Tarama</button>
+    <button type="button" id="mode-olcek" role="tab" aria-selected="false" data-cam-mode="olcek">Mod 2 · Ölçek Sistemi (Denklem Ağı)</button>
+    <span class="mode-hint" id="scan-mode-hint">Bina çevresi kamera taraması + WebXR/OSM ölçek</span>
+  </div>
+  <div id="scan-bina-pane" class="scan-pane"></div>
+  <div id="scan-olcek-pane" class="scan-pane" hidden></div>
+</section>
 
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { PLYLoader } from './vendor/PLYLoader.js';
 import { initMobileScanner } from './capture/scan-ui.js';
+import { initScaleGraphMode } from './scale-graph/scale-graph-ui.js';
 
 const CLASSES = [
   { n: 1, t: 'Görsel temsil', s: 'Üretken YZ benzeri', need: 'Tek fotoğraftan üretken 3B model. Ölçü yok; henüz üretilmedi.' },
@@ -283,6 +301,7 @@ $('bldgs').addEventListener('click', e => {
   const t = e.target.closest('button[data-b]');
   if (!t) return;
   if (scannerCtrl?.state().open) scannerCtrl.close();
+  if (scanMode) setScanMode(false);
   select(t.dataset.b, cur.c);
 });
 $('classes').addEventListener('click', e => { const t = e.target.closest('button'); if (t && !t.disabled) select(cur.b, Number(t.dataset.c)); });
@@ -307,29 +326,85 @@ renderer.setAnimationLoop(() => {
   }
 });
 const scanSection = $('scan-section');
+const scanBinaPane = $('scan-bina-pane');
+const scanOlcekPane = $('scan-olcek-pane');
+const modeBinaBtn = $('mode-bina');
+const modeOlcekBtn = $('mode-olcek');
+const scanModeHint = $('scan-mode-hint');
 const twinMain = $('twin-main');
 const classesNav = $('classes');
 let scanMode = false;
+let activeCamMode = 'bina';
+let switchingCamMode = false;
+
+const scaleGraphCtrl = initScaleGraphMode({
+  container: scanOlcekPane,
+  apiUrl: '/api/scale/graph/solve'
+});
+
+function syncCamModeTabs() {
+  modeBinaBtn.setAttribute('aria-selected', activeCamMode === 'bina' ? 'true' : 'false');
+  modeOlcekBtn.setAttribute('aria-selected', activeCamMode === 'olcek' ? 'true' : 'false');
+  scanBinaPane.hidden = activeCamMode !== 'bina';
+  scanOlcekPane.hidden = activeCamMode !== 'olcek';
+  scanModeHint.textContent = activeCamMode === 'olcek'
+    ? 'Birikimli denklem ağı: nesne oranları + derinlik + tek referansla geriye dönük çözüm'
+    : 'Bina çevresi kamera taraması + WebXR/OSM ölçek';
+}
 
 function setScanMode(active) {
   scanMode = !!active;
   scanSection.hidden = !scanMode;
   twinMain.hidden = scanMode;
   classesNav.hidden = scanMode;
+  const launchBtn = document.querySelector('#bldgs button:not([data-b])');
   if (scanMode) {
     document.querySelectorAll('#bldgs button[data-b]').forEach(b => b.setAttribute('aria-pressed', 'false'));
-    history.replaceState(null, '', '?mod=tara');
+    if (launchBtn) launchBtn.setAttribute('aria-pressed', 'true');
+    syncCamModeTabs();
+    history.replaceState(null, '', activeCamMode === 'olcek' ? '?mod=olcek' : '?mod=tara');
   } else {
+    scaleGraphCtrl.unmount();
+    if (launchBtn) launchBtn.setAttribute('aria-pressed', 'false');
     renderBldgs();
     history.replaceState(null, '', `?bina=${cur.b}&sinif=${cur.c}`);
     resize();
   }
 }
 
+function setCameraSubMode(mode) {
+  const next = mode === 'olcek' ? 'olcek' : 'bina';
+  activeCamMode = next;
+  if (next === 'olcek') {
+    switchingCamMode = true;
+    try {
+      if (scannerCtrl?.state().open) scannerCtrl.close();
+    } finally {
+      switchingCamMode = false;
+    }
+    setScanMode(true);
+    scaleGraphCtrl.mount();
+  } else {
+    scaleGraphCtrl.unmount();
+    setScanMode(true);
+    if (!scannerCtrl?.state().open) scannerCtrl.open();
+  }
+}
+
+modeBinaBtn.addEventListener('click', () => setCameraSubMode('bina'));
+modeOlcekBtn.addEventListener('click', () => setCameraSubMode('olcek'));
+
 const scannerCtrl = initMobileScanner({
-  container: scanSection,
-  onOpen() { setScanMode(true); },
-  onClose() { setScanMode(false); },
+  container: scanBinaPane,
+  onOpen() {
+    activeCamMode = 'bina';
+    scaleGraphCtrl.unmount();
+    setScanMode(true);
+  },
+  onClose() {
+    if (switchingCamMode) return;
+    setScanMode(false);
+  },
   onPreviewBox({ W, L, H, meta } = {}) {
     setScanMode(false);
     const wMm = Math.max(500, Number(W || 4) * 1000);
@@ -357,7 +432,11 @@ const scannerCtrl = initMobileScanner({
   }
 });
 select(cur.b, cur.c);
-if (params.get('mod') === 'tara') scannerCtrl.open();
+if (params.get('mod') === 'tara') {
+  scannerCtrl.open();
+} else if (params.get('mod') === 'olcek') {
+  setCameraSubMode('olcek');
+}
 </script>
 </body>
 </html>

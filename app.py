@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from fem import solve
 from scale.api_scale import estimate_scale_payload
+from scale.measurement_graph import solve_measurement_graph_payload
 
 ROOT = Path(__file__).resolve().parent / 'web'
 SOLVE_LOCK = threading.Lock()
@@ -56,9 +57,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed():
             return self.json_response(403,{'error':'Farklı kaynaktan istek reddedildi.'})
         path = urlsplit(self.path).path
-        if path not in ('/api/solve','/api/scale/estimate'):
+        if path not in ('/api/solve','/api/scale/estimate','/api/scale/graph/solve'):
             return self.json_response(404,{'error':'Bulunamadı.'})
-        max_size = 524288 if path == '/api/scale/estimate' else 65536
+        max_size = 524288 if path in ('/api/scale/estimate','/api/scale/graph/solve') else 65536
         try:
             size = int(self.headers.get('Content-Length','0'))
         except ValueError:
@@ -76,6 +77,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json_response(422,{'error':str(exc)})
             except Exception:
                 return self.json_response(500,{'error':'Ölçek hesabı tamamlanamadı; girdileri kontrol edin.'})
+            return self.json_response(200,result)
+        if path == '/api/scale/graph/solve':
+            try:
+                result = solve_measurement_graph_payload(data)
+            except ValueError as exc:
+                return self.json_response(422,{'error':str(exc)})
+            except Exception:
+                return self.json_response(500,{'error':'Denklem ağı çözülemedi; girdileri kontrol edin.'})
             return self.json_response(200,result)
         if not SOLVE_LOCK.acquire(blocking=False):
             return self.json_response(429,{'error':'Bir analiz zaten çalışıyor; tamamlanmasını bekleyin.'})
