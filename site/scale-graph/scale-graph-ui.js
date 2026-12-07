@@ -1,35 +1,18 @@
 import {
   PRESET_ANCHORS,
   DEMO_SCENARIOS,
-  computeDepthCorrectedRatio,
   solveMeasurementGraph,
 } from './graph-solver.js';
 
-const DEFAULT_OBJECT_SUGGESTIONS = [
-  '1 TL Bozuk Para',
-  'Kredi Kartı',
-  'Sandalye Genişliği',
-  'Masa Uzunluğu',
-  'Kapı Genişliği',
-  'Kapı Yüksekliği',
-  'Duvar Uzunluğu',
-  'Pencere Genişliği',
-  'Tuğla / Blok',
-  'Kolon Genişliği',
-];
+const WORKER_STORAGE_KEY = 'videofem_scale_worker_url';
 
-function slugifyId(label) {
-  const trMap = {
-    ç: 'c', Ç: 'c', ğ: 'g', Ğ: 'g', ı: 'i', İ: 'i',
-    ö: 'o', Ö: 'o', ş: 's', Ş: 's', ü: 'u', Ü: 'u',
-  };
-  return String(label || '')
-    .trim()
-    .replace(/[çÇğĞıİöÖşŞüÜ]/g, (ch) => trMap[ch] || ch)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '') || `nesne_${Date.now()}`;
-}
+const PIPELINE_STEPS = [
+  { id: 'upload', label: 'Video gönderiliyor' },
+  { id: 'frames', label: 'Kareler çıkarılıyor' },
+  { id: 'detect', label: 'Nesne tespiti ve takip (AI)' },
+  { id: 'depth', label: 'Derinlik ve denklem ağı üretimi' },
+  { id: 'solve', label: 'Global ölçek çözümü (cm / m)' },
+];
 
 function fmtNum(val, digits = 2) {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
@@ -51,6 +34,21 @@ function fmtLength(cm) {
   return `${fmtNum(n, 1)} cm`;
 }
 
+function fmtBytes(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${fmtNum(n / 1024, 1)} KB`;
+  return `${fmtNum(n / (1024 * 1024), 2)} MB`;
+}
+
+function fmtDuration(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -60,8 +58,59 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function normalizeWorkerBase(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/\/+$/, '');
+}
+
+function readSavedWorkerUrl() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return normalizeWorkerBase(localStorage.getItem(WORKER_STORAGE_KEY) || '');
+    }
+  } catch (_) {
+    // storage erişimi kapalı olabilir
+  }
+  return '';
+}
+
+function saveWorkerUrl(url) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const clean = normalizeWorkerBase(url);
+      if (clean) {
+        localStorage.setItem(WORKER_STORAGE_KEY, clean);
+      } else {
+        localStorage.removeItem(WORKER_STORAGE_KEY);
+      }
+    }
+  } catch (_) {
+    // storage erişimi kapalı olabilir
+  }
+}
+
+function pickSupportedRecorderMime() {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+    'video/mp4;codecs=h264',
+    'video/mp4',
+  ];
+  for (const mime of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) return mime;
+    } catch (_) {}
+  }
+  return '';
+}
+
 /**
- * Mod 2: Ölçek Sistemi (Birikimli Denklem Ağı / Temporal Measurement Graph)
+ * Mod 2: Ölçek Sistemi — Otomatik Video Analizi (Sadece Video Alma + AI/GPU Çözüm)
  *
  * @param {Object} options
  * @param {HTMLElement} options.container
@@ -81,121 +130,196 @@ export function initScaleGraphMode({
   let active = false;
   let destroyed = false;
 
-  // Uygulama durumu
   const state = {
-    scenarioId: 'oda',
+    // Worker durumu
+    workerBase: readSavedWorkerUrl(),
+    workerStatus: 'checking', // 'checking' | 'ready' | 'offline'
+    workerDevice: '',
+    workerMessage: 'GPU/AI sunucusu kontrol ediliyor…',
+    workerPanelOpen: false,
+
+    // Video / Kamera durumu
+    cameraActive: false,
+    cameraStream: null,
+    recording: false,
+    mediaRecorder: null,
+    recordedChunks: [],
+    recordStartMs: 0,
+    recordTimer: null,
+    videoBlob: null,
+    videoObjectUrl: null,
+    videoFilename: '',
+    videoMime: 'video/webm',
+    videoDurationSec: 0,
+
+    // Analiz hattı durumu
+    analyzing: false,
+    pipelineStates: PIPELINE_STEPS.map(() => 'idle'), // 'idle' | 'active' | 'done' | 'error'
+    pipelineTimings: {},
+    analysisNotice: null, // { level: 'warn' | 'err' | 'ok', text: string }
+    progressTimers: [],
+
+    // Denklem ağı & çözüm durumu
+    isDemoMode: false,
+    demoScenarioId: 'oda',
+    deviceLabel: '—',
+    framesProcessed: 0,
     nodes: [],
     observations: [],
     anchors: [],
     solution: null,
-    solverSource: 'yerel',
-    cameraActive: false,
-    cameraFrozen: false,
-    cameraStream: null,
-    cameraNotice: '',
-    demoPlaying: false,
-    demoTimer: null,
-    demoStepIndex: 0,
-    demoCurrentFrame: null,
-    // Çizim durumu
-    activeLine: 'A',
-    drawing: false,
-    lineA: null, // { x1, y1, x2, y2, px }
-    lineB: null, // { x1, y1, x2, y2, px }
-    nameA: 'Masa Uzunluğu',
-    nameB: 'Sandalye Genişliği',
-    depthA: 2.2,
-    depthB: 1.8,
-    angleA: 0,
-    angleB: 0,
     selectedAnchorNodeId: '',
-    customAnchorCm: '',
-    frameCounter: 1,
   };
 
-  // DOM referansları
   const dom = {};
 
   function notifyStatus(message, level = 'info') {
-    if (dom.statusBanner) {
-      dom.statusBanner.textContent = message;
-      dom.statusBanner.dataset.level = level;
-    }
     if (typeof onStatusChange === 'function') {
       try {
         onStatusChange({ message, level, state: getState() });
-      } catch (_) {
-        // dış dinleyici hatası arayüzü durdurmasın
-      }
+      } catch (_) {}
     }
   }
 
-  function ensureNode(labelOrId, explicitLabel) {
-    const trimmed = String(labelOrId || '').trim();
-    if (!trimmed) return null;
-    // Önce id veya etiketle eşleşen var mı bak
-    const existing = state.nodes.find(
-      (n) => n.id === trimmed || n.label.toLowerCase() === trimmed.toLowerCase(),
-    );
-    if (existing) return existing;
-    const id = slugifyId(trimmed);
-    const bySlug = state.nodes.find((n) => n.id === id);
-    if (bySlug) return bySlug;
-    const created = { id, label: explicitLabel || trimmed };
-    state.nodes.push(created);
-    return created;
+  function workerEndpoint(path) {
+    const base = normalizeWorkerBase(state.workerBase);
+    return base ? `${base}${path}` : path;
   }
 
-  function recomputeSolution({ syncBackend = false } = {}) {
-    state.solution = solveMeasurementGraph({
-      nodes: state.nodes,
-      observations: state.observations,
-      anchors: state.anchors,
-    });
-    state.solverSource = 'yerel';
-    renderRightColumn();
-    renderNodeSuggestions();
-
-    if (syncBackend && apiUrl && typeof fetch === 'function' && state.observations.length > 0) {
-      tryBackendSync();
+  function clearProgressTimers() {
+    while (state.progressTimers.length > 0) {
+      clearTimeout(state.progressTimers.pop());
     }
   }
 
-  async function tryBackendSync() {
-    try {
-      const res = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          nodes: state.nodes,
-          observations: state.observations,
-          anchors: state.anchors,
-        }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && Array.isArray(data.nodes) && data.summary) {
-        state.solverSource = 'sunucu';
-        if (dom.solverBadge) {
-          dom.solverBadge.textContent = 'Sunucu + Yerel Çözücü';
-        }
-      }
-    } catch (_) {
-      // Çevrimdışı veya uç nokta kapalıysa sessizce yerel çözücüde kal
-    }
-  }
+  // ---- AI/GPU İşçi Durum Kontrolü ----
 
-  // ---- Kamera & Canvas İşlemleri ----
+  async function checkWorkerCapabilities() {
+    state.workerStatus = 'checking';
+    state.workerMessage = 'GPU/AI sunucusu kontrol ediliyor…';
+    renderWorkerStatus();
 
-  async function startCamera() {
-    stopDemo();
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      state.cameraNotice =
-        'Bu tarayıcıda kamera erişimi desteklenmiyor. Tuval üzerinde doğrudan çizim yapabilir veya demo akışını oynatabilirsiniz.';
-      notifyStatus(state.cameraNotice, 'warn');
-      updateCameraUI();
+    if (typeof fetch !== 'function') {
+      state.workerStatus = 'offline';
+      state.workerDevice = '';
+      state.workerMessage = 'GPU İşçi Bağlı Değil (Statik Mod)';
+      renderWorkerStatus();
       return;
     }
+
+    const url = workerEndpoint('/api/scale/video/capabilities');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+
+    try {
+      const res = await fetch(url, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: controller ? controller.signal : undefined,
+      });
+      if (timeoutId) clearTimeout(timeoutId);
+
+      if (!res.ok) {
+        state.workerStatus = 'offline';
+        state.workerDevice = '';
+        state.workerMessage = 'GPU İşçi Bağlı Değil (Statik Mod)';
+        renderWorkerStatus();
+        return;
+      }
+
+      const data = await res.json().catch(() => null);
+      if (data && data.ready !== false && data.available !== false) {
+        const dev = String(data.device || data.accelerator || 'CPU').toUpperCase();
+        state.workerStatus = 'ready';
+        state.workerDevice = dev;
+        state.workerMessage = `GPU/AI Sunucusu Hazır (${dev})`;
+      } else {
+        state.workerStatus = 'offline';
+        state.workerDevice = '';
+        state.workerMessage = 'GPU İşçi Bağlı Değil (Statik Mod)';
+      }
+    } catch (_) {
+      if (timeoutId) clearTimeout(timeoutId);
+      state.workerStatus = 'offline';
+      state.workerDevice = '';
+      state.workerMessage = 'GPU İşçi Bağlı Değil (Statik Mod)';
+    }
+
+    renderWorkerStatus();
+  }
+
+  function renderWorkerStatus() {
+    if (!dom.workerPill) return;
+    dom.workerPill.dataset.status = state.workerStatus;
+    dom.workerPill.textContent = state.workerMessage;
+    if (dom.workerUrlInput && document.activeElement !== dom.workerUrlInput) {
+      dom.workerUrlInput.value = state.workerBase;
+    }
+    if (dom.workerConfigBar) {
+      dom.workerConfigBar.hidden = !state.workerPanelOpen;
+    }
+    if (dom.workerToggleBtn) {
+      dom.workerToggleBtn.setAttribute('aria-expanded', String(state.workerPanelOpen));
+      dom.workerToggleBtn.classList.toggle('sg-btn-active', state.workerPanelOpen);
+    }
+  }
+
+  // ---- Kamera & Video Kaydı ----
+
+  function revokeVideoUrl() {
+    if (state.videoObjectUrl) {
+      try {
+        URL.revokeObjectURL(state.videoObjectUrl);
+      } catch (_) {}
+      state.videoObjectUrl = null;
+    }
+  }
+
+  function stopRecordTimer() {
+    if (state.recordTimer) {
+      clearInterval(state.recordTimer);
+      state.recordTimer = null;
+    }
+  }
+
+  function stopCameraStream() {
+    if (state.recording && state.mediaRecorder) {
+      try {
+        if (state.mediaRecorder.state !== 'inactive') {
+          state.mediaRecorder.stop();
+        }
+      } catch (_) {}
+    }
+    stopRecordTimer();
+    state.recording = false;
+
+    if (state.cameraStream) {
+      for (const track of state.cameraStream.getTracks()) {
+        try {
+          track.stop();
+        } catch (_) {}
+      }
+      state.cameraStream = null;
+    }
+    state.cameraActive = false;
+    if (dom.video && dom.video.srcObject) {
+      dom.video.srcObject = null;
+    }
+    updateVideoUI();
+  }
+
+  async function openCamera() {
+    if (state.analyzing) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setAnalysisNotice(
+        'warn',
+        'Bu tarayıcıda kamera erişimi desteklenmiyor. "Galeriden Video Seç" ile telefonundan veya bilgisayarından video yükleyebilirsin.',
+      );
+      return;
+    }
+
+    clearAnalysisNotice();
+
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
@@ -205,415 +329,556 @@ export function initScaleGraphMode({
         },
         audio: false,
       });
+
       state.cameraStream = stream;
       state.cameraActive = true;
-      state.cameraFrozen = false;
-      state.cameraNotice = '';
-      state.demoCurrentFrame = null;
+
       if (dom.video) {
+        dom.video.pause();
+        dom.video.removeAttribute('src');
+        dom.video.controls = false;
+        dom.video.muted = true;
         dom.video.srcObject = stream;
         await dom.video.play().catch(() => {});
       }
-      notifyStatus('Kamera aktif. Kareyi dondurup iki nesne üzerine ölçüm çizgisi çizin.', 'ok');
-      updateCameraUI();
-      drawOverlayCanvas();
+
+      notifyStatus('Kamera açık. Video kaydını başlatmak için "Video Kaydet" düğmesine bas.', 'ok');
+      updateVideoUI();
     } catch (err) {
       const msg =
         err && err.name === 'NotAllowedError'
-          ? 'Kamera izni verilmedi. Örnek video akışını oynatabilir veya hızlı denklem ekleyebilirsiniz.'
-          : 'Kamera açılamadı (cihaz bulunamadı veya meşgul). Demo akışı ve manuel çizim kullanıma hazır.';
-      state.cameraNotice = msg;
+          ? 'Kamera izni verilmedi. İzin verip tekrar deneyebilir veya "Galeriden Video Seç" ile hazır video yükleyebilirsin.'
+          : 'Kamera açılamadı (cihaz bulunamadı veya başka bir uygulamada açık). "Galeriden Video Seç" ile devam edebilirsin.';
       state.cameraActive = false;
+      setAnalysisNotice('warn', msg);
       notifyStatus(msg, 'warn');
-      updateCameraUI();
+      updateVideoUI();
     }
   }
 
-  function stopCamera() {
-    if (state.cameraStream) {
-      for (const track of state.cameraStream.getTracks()) {
-        try {
-          track.stop();
-        } catch (_) {}
-      }
-      state.cameraStream = null;
+  function startRecording() {
+    if (!state.cameraActive || !state.cameraStream || state.recording) return;
+    if (typeof MediaRecorder === 'undefined') {
+      setAnalysisNotice(
+        'warn',
+        'Bu tarayıcı doğrudan video kaydını (MediaRecorder) desteklemiyor. Telefon kameranla videoyu çekip "Galeriden Video Seç" ile yükleyebilirsin.',
+      );
+      return;
     }
+
+    clearAnalysisNotice();
+    state.recordedChunks = [];
+    const mime = pickSupportedRecorderMime();
+    let recorder;
+    try {
+      recorder = mime
+        ? new MediaRecorder(state.cameraStream, { mimeType: mime })
+        : new MediaRecorder(state.cameraStream);
+    } catch (_) {
+      try {
+        recorder = new MediaRecorder(state.cameraStream);
+      } catch (err) {
+        setAnalysisNotice('err', `Video kaydı başlatılamadı: ${err.message || 'Desteklenmeyen format'}`);
+        return;
+      }
+    }
+
+    state.mediaRecorder = recorder;
+    state.recording = true;
+    state.recordStartMs = Date.now();
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        state.recordedChunks.push(ev.data);
+      }
+    };
+
+    recorder.onstop = () => {
+      stopRecordTimer();
+      state.recording = false;
+      const elapsedSec = Math.max(1, Math.round((Date.now() - state.recordStartMs) / 1000));
+      const actualMime = recorder.mimeType || mime || 'video/webm';
+      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(state.recordedChunks, { type: actualMime });
+      state.recordedChunks = [];
+      state.mediaRecorder = null;
+
+      if (blob.size > 0) {
+        const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        setLoadedVideo(blob, `videofem-olcek-${ts}.${ext}`, elapsedSec);
+        stopCameraStream();
+        notifyStatus('Video kaydı tamamlandı. "Yapay Zeka ile Otomatik Ölç" ile analizi başlat.', 'ok');
+      } else {
+        updateVideoUI();
+      }
+    };
+
+    recorder.start(250);
+    if (dom.recBadgeText) {
+      dom.recBadgeText.textContent = 'KAYIT 00:00';
+    }
+    state.recordTimer = setInterval(() => {
+      if (!state.recording) return;
+      const sec = Math.floor((Date.now() - state.recordStartMs) / 1000);
+      if (dom.recBadgeText) {
+        dom.recBadgeText.textContent = `KAYIT ${fmtDuration(sec)}`;
+      }
+    }, 300);
+
+    notifyStatus('Video kaydı başladı. Nesneleri kamerada gezdirip "Kaydı Bitir"e bas.', 'info');
+    updateVideoUI();
+  }
+
+  function stopRecording() {
+    if (!state.recording || !state.mediaRecorder) return;
+    try {
+      if (state.mediaRecorder.state !== 'inactive') {
+        state.mediaRecorder.stop();
+      }
+    } catch (_) {
+      stopRecordTimer();
+      state.recording = false;
+      updateVideoUI();
+    }
+  }
+
+  function setLoadedVideo(blob, filename, durationSec = 0) {
+    revokeVideoUrl();
+    state.videoBlob = blob;
+    state.videoFilename = filename || 'olcek-video.webm';
+    state.videoMime = blob.type || 'video/webm';
+    state.videoDurationSec = durationSec;
+    state.videoObjectUrl = URL.createObjectURL(blob);
+    resetPipelineVisuals();
+    clearAnalysisNotice();
+
     if (dom.video) {
       dom.video.srcObject = null;
+      dom.video.src = state.videoObjectUrl;
+      dom.video.muted = false;
+      dom.video.controls = true;
+      dom.video.onloadedmetadata = () => {
+        if (dom.video && Number.isFinite(dom.video.duration) && dom.video.duration > 0) {
+          state.videoDurationSec = dom.video.duration;
+          updateVideoUI();
+        }
+      };
     }
-    state.cameraActive = false;
-    state.cameraFrozen = false;
-    updateCameraUI();
-    drawOverlayCanvas();
+
+    updateVideoUI();
   }
 
-  function toggleFreezeFrame() {
-    if (!state.cameraActive || !dom.video || !dom.freezeCanvas) return;
-    if (state.cameraFrozen) {
-      state.cameraFrozen = false;
-      notifyStatus('Canlı kamera görünümüne dönüldü.', 'info');
-    } else {
-      const vw = dom.video.videoWidth || 640;
-      const vh = dom.video.videoHeight || 360;
-      dom.freezeCanvas.width = vw;
-      dom.freezeCanvas.height = vh;
-      const fctx = dom.freezeCanvas.getContext('2d');
-      fctx.drawImage(dom.video, 0, 0, vw, vh);
-      state.cameraFrozen = true;
-      notifyStatus('Kare donduruldu. Şimdi Nesne A (yeşil) ve Nesne B (turuncu) çizgilerini çizin.', 'ok');
-    }
-    updateCameraUI();
-    drawOverlayCanvas();
+  function handleFileSelected(file) {
+    if (!file) return;
+    stopCameraStream();
+    setLoadedVideo(file, file.name || 'secilen-video.mp4', 0);
+    notifyStatus(`Video yüklendi: ${file.name}. "Yapay Zeka ile Otomatik Ölç" ile analizi başlat.`, 'ok');
   }
 
-  function updateCameraUI() {
-    if (!dom.camToggleBtn) return;
-    dom.camToggleBtn.textContent = state.cameraActive ? 'Kamerayı Kapat' : 'Kamerayı Aç';
-    dom.camToggleBtn.classList.toggle('sg-btn-active', state.cameraActive);
-    if (dom.freezeBtn) {
-      dom.freezeBtn.disabled = !state.cameraActive;
-      dom.freezeBtn.textContent = state.cameraFrozen ? 'Canlıya Dön' : 'Kare Dondur & Ölç';
-      dom.freezeBtn.classList.toggle('sg-btn-active', state.cameraFrozen);
-    }
+  function downloadCurrentVideo() {
+    if (!state.videoBlob) return;
+    const url = state.videoObjectUrl || URL.createObjectURL(state.videoBlob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = state.videoFilename || 'videofem-olcek.webm';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
+  function clearVideo() {
+    if (state.analyzing) return;
+    stopCameraStream();
+    revokeVideoUrl();
+    state.videoBlob = null;
+    state.videoFilename = '';
+    state.videoDurationSec = 0;
     if (dom.video) {
-      dom.video.hidden = !state.cameraActive || state.cameraFrozen;
+      dom.video.pause();
+      dom.video.removeAttribute('src');
+      dom.video.load();
+      dom.video.controls = false;
     }
-    if (dom.freezeCanvas) {
-      dom.freezeCanvas.hidden = !state.cameraFrozen;
+    if (dom.fileInput) {
+      dom.fileInput.value = '';
+    }
+    resetPipelineVisuals();
+    clearAnalysisNotice();
+    updateVideoUI();
+    notifyStatus('Video temizlendi. Yeni video çekebilir veya galeriden seçebilirsin.', 'info');
+  }
+
+  function updateVideoUI() {
+    const hasVideo = Boolean(state.videoBlob);
+    const showVideoEl = state.cameraActive || hasVideo;
+
+    if (dom.video) {
+      dom.video.hidden = !showVideoEl;
     }
     if (dom.viewportEmpty) {
-      dom.viewportEmpty.hidden = state.cameraActive || state.cameraFrozen || Boolean(state.demoCurrentFrame) || Boolean(state.lineA || state.lineB);
+      dom.viewportEmpty.hidden = showVideoEl;
     }
-  }
-
-  function getCanvasCoords(ev) {
-    const rect = dom.overlayCanvas.getBoundingClientRect();
-    const scaleX = dom.overlayCanvas.width / (rect.width || 1);
-    const scaleY = dom.overlayCanvas.height / (rect.height || 1);
-    return {
-      x: Math.max(0, Math.min(dom.overlayCanvas.width, (ev.clientX - rect.left) * scaleX)),
-      y: Math.max(0, Math.min(dom.overlayCanvas.height, (ev.clientY - rect.top) * scaleY)),
-    };
-  }
-
-  function linePixelLength(line) {
-    if (!line) return 0;
-    return Math.hypot(line.x2 - line.x1, line.y2 - line.y1);
-  }
-
-  function drawLineWithLabel(ctx, line, color, tag, text) {
-    if (!line) return;
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(line.x1, line.y1);
-    ctx.lineTo(line.x2, line.y2);
-    ctx.stroke();
-
-    // Uç noktalar
-    ctx.fillStyle = color;
-    for (const [px, py] of [
-      [line.x1, line.y1],
-      [line.x2, line.y2],
-    ]) {
-      ctx.beginPath();
-      ctx.arc(px, py, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#0d1416';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+    if (dom.recBadge) {
+      dom.recBadge.hidden = !state.recording;
     }
-
-    // Orta etiket
-    const mx = (line.x1 + line.x2) / 2;
-    const my = (line.y1 + line.y2) / 2 - 14;
-    const label = `${tag}: ${text}`;
-    ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    const tw = ctx.measureText(label).width;
-    const padX = 7;
-    const boxW = tw + padX * 2;
-    const boxH = 22;
-    const bx = Math.max(6, Math.min(ctx.canvas.width - boxW - 6, mx - boxW / 2));
-    const by = Math.max(6, Math.min(ctx.canvas.height - boxH - 6, my - boxH / 2));
-
-    ctx.fillStyle = 'rgba(13, 20, 22, 0.88)';
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.roundRect(bx, by, boxW, boxH, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = color;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, bx + padX, by + boxH / 2 + 0.5);
-    ctx.restore();
-  }
-
-  function drawDemoFrameSchematic(ctx, obs) {
-    const w = ctx.canvas.width;
-    const h = ctx.canvas.height;
-    ctx.save();
-    // İnce ızgara arka plan
-    ctx.strokeStyle = 'rgba(163, 183, 185, 0.08)';
-    ctx.lineWidth = 1;
-    for (let x = 40; x < w; x += 40) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let y = 40; y < h; y += 40) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
-
-    // Kare bilgi şeridi
-    ctx.fillStyle = 'rgba(21, 31, 34, 0.92)';
-    ctx.strokeStyle = '#2e4043';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(14, 14, w - 28, 34, 8);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#bcf179';
-    ctx.font = '700 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${obs.frameId || 'Kare'} · Canlı Demo Akışı`, 26, 31);
-
-    ctx.fillStyle = '#a3b7b9';
-    ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(`Oran: ×${fmtNum(obs.ratio, 2)}`, w - 26, 31);
-
-    const nodeA = state.nodes.find((n) => n.id === obs.from);
-    const nodeB = state.nodes.find((n) => n.id === obs.to);
-    const labelA = nodeA ? nodeA.label : obs.from;
-    const labelB = nodeB ? nodeB.label : obs.to;
-
-    // İki temsili ölçüm çubuğu (pxA ve pxB oranlı)
-    const maxPx = Math.max(obs.pxA || 300, obs.pxB || 200, 1);
-    const barMaxW = w * 0.62;
-    const lenA = Math.max(48, ((obs.pxA || 300) / maxPx) * barMaxW);
-    const lenB = Math.max(36, ((obs.pxB || 200) / maxPx) * barMaxW);
-
-    const lineA = { x1: 60, y1: h * 0.42, x2: 60 + lenA, y2: h * 0.42 };
-    const lineB = { x1: 60, y1: h * 0.68, x2: 60 + lenB, y2: h * 0.68 };
-
-    drawLineWithLabel(
-      ctx,
-      lineA,
-      '#bcf179',
-      `A (${labelA})`,
-      `${Math.round(obs.pxA || 0)} px · d=${fmtNum(obs.depthA || 1, 1)}`,
-    );
-    drawLineWithLabel(
-      ctx,
-      lineB,
-      '#ffb478',
-      `B (${labelB})`,
-      `${Math.round(obs.pxB || 0)} px · d=${fmtNum(obs.depthB || 1, 1)}`,
-    );
-
-    if (obs.note) {
-      ctx.fillStyle = '#a3b7b9';
-      ctx.font = '500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(obs.note, 20, h - 18);
-    }
-    ctx.restore();
-  }
-
-  function drawOverlayCanvas() {
-    if (!dom.overlayCanvas) return;
-    const ctx = dom.overlayCanvas.getContext('2d');
-    ctx.clearRect(0, 0, dom.overlayCanvas.width, dom.overlayCanvas.height);
-
-    if (state.demoCurrentFrame && !state.cameraActive && !state.lineA && !state.lineB) {
-      drawDemoFrameSchematic(ctx, state.demoCurrentFrame);
-      return;
-    }
-
-    if (state.lineA) {
-      drawLineWithLabel(
-        ctx,
-        state.lineA,
-        '#bcf179',
-        'A',
-        `${Math.round(state.lineA.px)} px`,
-      );
-    }
-    if (state.lineB) {
-      drawLineWithLabel(
-        ctx,
-        state.lineB,
-        '#ffb478',
-        'B',
-        `${Math.round(state.lineB.px)} px`,
-      );
-    }
-    updateLiveFormula();
-  }
-
-  function updateLiveFormula() {
-    if (!dom.formulaReadout) return;
-    const pxA = state.lineA ? state.lineA.px : 0;
-    const pxB = state.lineB ? state.lineB.px : 0;
-    if (pxA >= 4 && pxB >= 4) {
-      try {
-        const res = computeDepthCorrectedRatio({
-          pxA,
-          depthA: state.depthA,
-          pxB,
-          depthB: state.depthB,
-          angleADeg: state.angleA,
-          angleBDeg: state.angleB,
-        });
-        const hasAngle = Math.abs(state.angleA) > 0.1 || Math.abs(state.angleB) > 0.1;
-        dom.formulaReadout.innerHTML = `
-          <div class="sg-formula-eq">
-            <span>L<sub>A</sub> / L<sub>B</sub> = (${Math.round(pxA)} · ${fmtNum(state.depthA, 1)}${hasAngle ? ` · cos ${state.angleB}°` : ''}) / (${Math.round(pxB)} · ${fmtNum(state.depthB, 1)}${hasAngle ? ` · cos ${state.angleA}°` : ''})</span>
-            <strong class="sg-formula-val">= ×${fmtNum(res.ratio, 3)}</strong>
-          </div>
-        `;
-        if (dom.addDrawnEqBtn) dom.addDrawnEqBtn.disabled = false;
-      } catch (e) {
-        dom.formulaReadout.textContent = e.message;
-        if (dom.addDrawnEqBtn) dom.addDrawnEqBtn.disabled = true;
-      }
-    } else {
-      dom.formulaReadout.innerHTML = `
-        <div class="sg-formula-eq sg-formula-muted">
-          <span>L<sub>A</sub> / L<sub>B</sub> = (p<sub>A</sub> · d<sub>A</sub>) / (p<sub>B</sub> · d<sub>B</sub>)</span>
-          <span>Tuval üzerinde iki çizgi çizin</span>
-        </div>
-      `;
-      if (dom.addDrawnEqBtn) dom.addDrawnEqBtn.disabled = true;
-    }
-  }
-
-  // ---- Demo Akışı ----
-
-  function stopDemo() {
-    if (state.demoTimer) {
-      clearTimeout(state.demoTimer);
-      state.demoTimer = null;
-    }
-    state.demoPlaying = false;
-    if (dom.demoPlayBtn) {
-      dom.demoPlayBtn.textContent = 'Adım Adım Oynat';
-      dom.demoPlayBtn.classList.remove('sg-btn-active');
-    }
-  }
-
-  function resetAll({ keepScenario = true } = {}) {
-    stopDemo();
-    state.nodes = [];
-    state.observations = [];
-    state.anchors = [];
-    state.lineA = null;
-    state.lineB = null;
-    state.demoCurrentFrame = null;
-    state.selectedAnchorNodeId = '';
-    state.customAnchorCm = '';
-    state.frameCounter = 1;
-    if (!keepScenario) {
-      state.scenarioId = 'oda';
-    }
-    recomputeSolution();
-    updateCameraUI();
-    drawOverlayCanvas();
-    notifyStatus('Denklem ağı sıfırlandı. Yeni ölçüm çizebilir veya demo akışını başlatabilirsiniz.', 'info');
-  }
-
-  function startDemoPlayback() {
-    if (state.demoPlaying) {
-      stopDemo();
-      notifyStatus('Demo akışı duraklatıldı.', 'info');
-      return;
-    }
-
-    stopCamera();
-    const scenario = DEMO_SCENARIOS[state.scenarioId] || DEMO_SCENARIOS.oda;
-    state.nodes = scenario.nodes.map((n) => ({ ...n }));
-    state.observations = [];
-    state.anchors = [];
-    state.lineA = null;
-    state.lineB = null;
-    state.demoStepIndex = 0;
-    state.demoPlaying = true;
-    state.selectedAnchorNodeId = scenario.defaultAnchor.nodeId;
-    state.customAnchorCm = String(scenario.defaultAnchor.cm);
-
-    if (dom.demoPlayBtn) {
-      dom.demoPlayBtn.textContent = 'Akışı Durdur';
-      dom.demoPlayBtn.classList.add('sg-btn-active');
-    }
-
-    recomputeSolution();
-    updateCameraUI();
-    notifyStatus(`"${scenario.title}" akışı başladı — kareler birikiyor (henüz referans yok)...`, 'info');
-
-    const stepNext = () => {
-      if (!state.demoPlaying || destroyed) return;
-
-      if (state.demoStepIndex < scenario.observations.length) {
-        const obs = { ...scenario.observations[state.demoStepIndex] };
-        state.observations.push(obs);
-        state.demoCurrentFrame = obs;
-        state.demoStepIndex += 1;
-
-        recomputeSolution();
-        updateCameraUI();
-        drawOverlayCanvas();
-
-        const isLastObs = state.demoStepIndex === scenario.observations.length;
-        notifyStatus(
-          isLastObs
-            ? `${obs.frameId} eklendi (${state.observations.length} denklem). Referans nesnesi algılanıyor...`
-            : `${obs.frameId} yakalandı (${state.demoStepIndex}/${scenario.observations.length}) — oranlar birikiyor...`,
-          'info',
-        );
-
-        state.demoTimer = setTimeout(stepNext, 700);
+    if (dom.videoMetaChip) {
+      if (hasVideo && !state.cameraActive) {
+        const durPart = state.videoDurationSec > 0 ? ` · ${fmtDuration(state.videoDurationSec)}` : '';
+        dom.videoMetaChip.textContent = `${state.videoFilename} · ${fmtBytes(state.videoBlob.size)}${durPart}`;
+        dom.videoMetaChip.hidden = false;
       } else {
-        // Son adımda referans nesnesini otomatik uygula ve zincirleme çöz!
-        const def = scenario.defaultAnchor;
-        state.anchors = [{ nodeId: def.nodeId, cm: def.cm, label: def.label }];
-        state.selectedAnchorNodeId = def.nodeId;
-        state.customAnchorCm = String(def.cm);
-        stopDemo();
-        recomputeSolution({ syncBackend: true });
-        notifyStatus(
-          `Referans algılandı: ${def.label} (${fmtNum(def.cm, 2)} cm) → Tüm ${state.nodes.length} nesne zincirleme çözüldü!`,
-          'ok',
-        );
+        dom.videoMetaChip.hidden = true;
       }
-    };
+    }
 
-    state.demoTimer = setTimeout(stepNext, 450);
+    // Birincil düğmeler
+    if (dom.camActionBtn) {
+      if (!state.cameraActive) {
+        dom.camActionBtn.textContent = 'Kamerayı Aç';
+        dom.camActionBtn.classList.remove('sg-btn-rec', 'sg-btn-active');
+        dom.camActionBtn.disabled = state.analyzing;
+      } else if (!state.recording) {
+        dom.camActionBtn.textContent = 'Video Kaydet';
+        dom.camActionBtn.classList.add('sg-btn-rec');
+        dom.camActionBtn.classList.remove('sg-btn-active');
+        dom.camActionBtn.disabled = state.analyzing;
+      } else {
+        dom.camActionBtn.textContent = 'Kaydı Bitir';
+        dom.camActionBtn.classList.add('sg-btn-rec', 'sg-btn-active');
+        dom.camActionBtn.disabled = false;
+      }
+    }
+
+    if (dom.camCloseBtn) {
+      dom.camCloseBtn.hidden = !state.cameraActive;
+      dom.camCloseBtn.disabled = state.recording || state.analyzing;
+    }
+
+    if (dom.pickVideoBtn) {
+      dom.pickVideoBtn.disabled = state.recording || state.analyzing;
+    }
+
+    // Video hazır olduğunda çıkan analiz çubuğu
+    if (dom.postCaptureBar) {
+      dom.postCaptureBar.hidden = !hasVideo || state.cameraActive;
+    }
+    if (dom.analyzeBtn) {
+      dom.analyzeBtn.disabled = !hasVideo || state.analyzing;
+      dom.analyzeBtn.textContent = state.analyzing
+        ? 'Yapay Zeka Analiz Ediyor…'
+        : 'Yapay Zeka ile Otomatik Ölç';
+    }
+    if (dom.downloadVideoBtn) {
+      dom.downloadVideoBtn.disabled = !hasVideo;
+    }
+    if (dom.clearVideoBtn) {
+      dom.clearVideoBtn.disabled = !hasVideo || state.analyzing;
+    }
   }
 
-  // ---- Sağ Kolon Render (Graf, Referans, Tablo, Akış) ----
+  // ---- 5 Adımlı Otomatik Boru Hattı Görünümü ----
+
+  function resetPipelineVisuals() {
+    clearProgressTimers();
+    state.pipelineStates = PIPELINE_STEPS.map(() => 'idle');
+    state.pipelineTimings = {};
+    renderPipeline();
+  }
+
+  function setAnalysisNotice(level, text) {
+    state.analysisNotice = { level, text };
+    renderAnalysisNotice();
+  }
+
+  function clearAnalysisNotice() {
+    state.analysisNotice = null;
+    renderAnalysisNotice();
+  }
+
+  function renderAnalysisNotice() {
+    if (!dom.analysisNotice) return;
+    if (!state.analysisNotice) {
+      dom.analysisNotice.hidden = true;
+      dom.analysisNotice.textContent = '';
+      dom.analysisNotice.dataset.level = '';
+      return;
+    }
+    dom.analysisNotice.hidden = false;
+    dom.analysisNotice.dataset.level = state.analysisNotice.level || 'warn';
+    dom.analysisNotice.textContent = state.analysisNotice.text;
+  }
+
+  function renderPipeline() {
+    if (!dom.pipelineList) return;
+    dom.pipelineList.innerHTML = PIPELINE_STEPS.map((step, idx) => {
+      const st = state.pipelineStates[idx] || 'idle';
+      const ms = state.pipelineTimings[step.id];
+      const timingHtml = Number.isFinite(Number(ms))
+        ? `<span class="sg-step-time">${Math.round(Number(ms))} ms</span>`
+        : '';
+      const icon =
+        st === 'done'
+          ? '✓'
+          : st === 'error'
+            ? '!'
+            : st === 'active'
+              ? '●'
+              : String(idx + 1);
+      return `
+        <li class="sg-step sg-step-${st}">
+          <span class="sg-step-dot" aria-hidden="true">${icon}</span>
+          <span class="sg-step-label">${escapeHtml(step.label)}</span>
+          ${timingHtml}
+        </li>
+      `;
+    }).join('');
+  }
+
+  // ---- Otomatik AI/GPU Video Analizi ----
+
+  async function runAutomaticVideoAnalysis() {
+    if (!state.videoBlob || state.analyzing) return;
+
+    state.analyzing = true;
+    clearAnalysisNotice();
+    clearProgressTimers();
+    state.pipelineStates = ['active', 'idle', 'idle', 'idle', 'idle'];
+    state.pipelineTimings = {};
+    renderPipeline();
+    updateVideoUI();
+
+    notifyStatus('Video AI/GPU sunucusuna gönderiliyor…', 'info');
+
+    // Sunucu işlerken adım göstergesini yumuşak ilerlet (sahte sonuç üretmeden)
+    state.progressTimers.push(
+      setTimeout(() => {
+        if (!state.analyzing) return;
+        state.pipelineStates = ['done', 'active', 'idle', 'idle', 'idle'];
+        renderPipeline();
+      }, 450),
+      setTimeout(() => {
+        if (!state.analyzing) return;
+        state.pipelineStates = ['done', 'done', 'active', 'idle', 'idle'];
+        renderPipeline();
+      }, 1200),
+      setTimeout(() => {
+        if (!state.analyzing) return;
+        state.pipelineStates = ['done', 'done', 'done', 'active', 'idle'];
+        renderPipeline();
+      }, 2400),
+    );
+
+    const url = workerEndpoint('/api/scale/video/analyze');
+    const contentType = state.videoBlob.type || state.videoMime || 'video/webm';
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': contentType,
+          'X-Filename': encodeURIComponent(state.videoFilename || 'olcek-video.webm'),
+        },
+        body: state.videoBlob,
+      });
+
+      clearProgressTimers();
+
+      if (!res.ok) {
+        let serverDetail = '';
+        try {
+          const errJson = await res.json();
+          if (errJson && (errJson.detail || errJson.error || errJson.message)) {
+            serverDetail = String(errJson.detail || errJson.error || errJson.message);
+          }
+        } catch (_) {}
+
+        markPipelineFailed();
+        const isServiceMissing =
+          res.status === 404 || res.status === 405 || res.status === 501 || res.status === 502 || res.status === 503;
+
+        if (isServiceMissing) {
+          state.workerStatus = 'offline';
+          state.workerMessage = 'GPU İşçi Bağlı Değil (Statik Mod)';
+          renderWorkerStatus();
+          const honestMsg =
+            'Bu sunucuda AI/GPU işleme servisi bağlı değil. Çektiğin video hazır — \'Videoyu İndir\' ile indirip GPU makinesinde işleyebilir veya üstteki \'İşçi Adresi\'nden kendi GPU sunucunu bağlayabilirsin.';
+          setAnalysisNotice('warn', serverDetail ? `${honestMsg} (${serverDetail})` : honestMsg);
+          notifyStatus('AI/GPU işleme servisi bağlı değil.', 'warn');
+        } else {
+          setAnalysisNotice(
+            'err',
+            serverDetail
+              ? `Video analizi başarısız oldu (HTTP ${res.status}): ${serverDetail}`
+              : `Video analizi başarısız oldu (HTTP ${res.status}). Videoyu indirip yerel GPU işçisinde deneyebilirsin.`,
+          );
+          notifyStatus(`Analiz hatası (HTTP ${res.status}).`, 'warn');
+        }
+        return;
+      }
+
+      const data = await res.json();
+      applyAiAnalysisResult(data);
+    } catch (_) {
+      clearProgressTimers();
+      markPipelineFailed();
+      state.workerStatus = 'offline';
+      state.workerMessage = 'GPU İşçi Bağlı Değil (Statik Mod)';
+      renderWorkerStatus();
+      setAnalysisNotice(
+        'warn',
+        'Bu sunucuda AI/GPU işleme servisi bağlı değil. Çektiğin video hazır — \'Videoyu İndir\' ile indirip GPU makinesinde işleyebilir veya üstteki \'İşçi Adresi\'nden kendi GPU sunucunu bağlayabilirsin.',
+      );
+      notifyStatus('AI/GPU sunucusuna ulaşılamadı.', 'warn');
+    } finally {
+      state.analyzing = false;
+      updateVideoUI();
+    }
+  }
+
+  function markPipelineFailed() {
+    const activeIdx = state.pipelineStates.indexOf('active');
+    const failIdx = activeIdx >= 0 ? activeIdx : 0;
+    state.pipelineStates = state.pipelineStates.map((st, idx) => {
+      if (idx < failIdx) return st === 'done' ? 'done' : 'idle';
+      if (idx === failIdx) return 'error';
+      return 'idle';
+    });
+    renderPipeline();
+  }
+
+  function applyAiAnalysisResult(data) {
+    if (!data || typeof data !== 'object') {
+      markPipelineFailed();
+      setAnalysisNotice('err', 'AI sunucusundan geçersiz yanıt alındı.');
+      return;
+    }
+
+    const graphObj = data.graph && typeof data.graph === 'object' ? data.graph : data;
+    const rawNodes = Array.isArray(data.nodes)
+      ? data.nodes
+      : Array.isArray(graphObj.nodes)
+        ? graphObj.nodes
+        : [];
+    const rawObs = Array.isArray(data.observations)
+      ? data.observations
+      : Array.isArray(graphObj.observations)
+        ? graphObj.observations
+        : [];
+    const rawAnchors = Array.isArray(data.anchors)
+      ? data.anchors
+      : Array.isArray(graphObj.anchors)
+        ? graphObj.anchors
+        : [];
+
+    state.nodes = rawNodes.map((n) => ({
+      id: n.id,
+      label: n.label || n.id,
+    }));
+    state.observations = rawObs.map((o, i) => ({
+      ...o,
+      id: o.id || `ai_obs_${i + 1}`,
+      from: o.from || o.nodeA,
+      to: o.to || o.nodeB,
+    }));
+    state.anchors = rawAnchors.map((a) => ({
+      nodeId: a.nodeId,
+      cm: Number(a.cm ?? a.valueCm ?? a.lengthCm),
+      label: a.label || 'AI Referans',
+    }));
+
+    state.isDemoMode = false;
+    state.deviceLabel = String(data.device || state.workerDevice || 'GPU/CPU').toUpperCase();
+    state.framesProcessed = Number(data.frames_processed ?? data.framesProcessed ?? 0);
+
+    const timings = data.timings_ms || data.timingsMs || {};
+    state.pipelineTimings = {
+      upload: timings.upload ?? timings.receive ?? null,
+      frames: timings.frames ?? timings.extract ?? null,
+      detect: timings.detect ?? timings.tracking ?? null,
+      depth: timings.depth ?? timings.equations ?? null,
+      solve: timings.solve ?? timings.graph ?? null,
+    };
+    state.pipelineStates = PIPELINE_STEPS.map(() => 'done');
+    renderPipeline();
+
+    state.selectedAnchorNodeId = state.anchors[0]?.nodeId || state.nodes[0]?.id || '';
+    recomputeSolution();
+
+    const frameTxt = state.framesProcessed > 0 ? `${state.framesProcessed} kare işlendi, ` : '';
+    setAnalysisNotice(
+      'ok',
+      `Analiz tamamlandı (${state.deviceLabel}): ${frameTxt}${state.nodes.length} nesne ve ${state.observations.length} denklem otomatik çıkarıldı.`,
+    );
+    notifyStatus('Otomatik AI video analizi tamamlandı.', 'ok');
+  }
+
+  // ---- Örnek AI Çıktısı Önizleme (Açıkça Demo Etiketli) ----
+
+  function loadDemoPreview(scenarioId = 'oda') {
+    const scenario = DEMO_SCENARIOS[scenarioId] || DEMO_SCENARIOS.oda;
+    state.demoScenarioId = scenario.id;
+    state.isDemoMode = true;
+    state.deviceLabel = 'Örnek';
+    state.framesProcessed = scenario.observations.length;
+    state.nodes = scenario.nodes.map((n) => ({ ...n }));
+    state.observations = scenario.observations.map((o) => ({ ...o }));
+    state.anchors = [
+      {
+        nodeId: scenario.defaultAnchor.nodeId,
+        cm: scenario.defaultAnchor.cm,
+        label: scenario.defaultAnchor.label,
+      },
+    ];
+    state.selectedAnchorNodeId = scenario.defaultAnchor.nodeId;
+
+    state.pipelineStates = PIPELINE_STEPS.map(() => 'done');
+    state.pipelineTimings = {};
+    renderPipeline();
+    clearAnalysisNotice();
+
+    recomputeSolution();
+    notifyStatus(`Örnek AI çıktısı yüklendi (${scenario.title}). Gerçek ölçüm değildir.`, 'info');
+  }
+
+  // ---- Denklem Ağı Çözümü & Sağ Kolon Render ----
+
+  function recomputeSolution() {
+    state.solution = solveMeasurementGraph({
+      nodes: state.nodes,
+      observations: state.observations,
+      anchors: state.anchors,
+    });
+    renderRightColumn();
+  }
 
   function renderRightColumn() {
     const sol = state.solution || solveMeasurementGraph({ nodes: [], observations: [], anchors: [] });
     renderMetrics(sol.summary);
     renderGraphSvg(sol);
-    renderAnchorPanel(sol);
     renderSolvedTable(sol);
+    renderReferenceOverride(sol);
     renderObservationStream(sol);
+
+    if (dom.demoBadge) {
+      dom.demoBadge.hidden = !state.isDemoMode;
+    }
+    if (dom.demoSwitchBar) {
+      dom.demoSwitchBar.hidden = !state.isDemoMode;
+      if (dom.demoOdaBtn) dom.demoOdaBtn.classList.toggle('sg-btn-active', state.demoScenarioId === 'oda');
+      if (dom.demoSahaBtn) dom.demoSahaBtn.classList.toggle('sg-btn-active', state.demoScenarioId === 'saha');
+    }
+    if (dom.exportJsonBtn) {
+      dom.exportJsonBtn.disabled = state.nodes.length === 0 && state.observations.length === 0;
+    }
   }
 
   function renderMetrics(s) {
     if (!dom.metricsStrip) return;
+    const deviceCls = state.isDemoMode
+      ? 'sg-val-warn'
+      : state.deviceLabel !== '—'
+        ? 'sg-val-ok'
+        : '';
     dom.metricsStrip.innerHTML = `
       <div class="sg-metric">
         <span class="sg-metric-k">Nesne</span>
@@ -635,6 +900,10 @@ export function initScaleGraphMode({
         <span class="sg-metric-k">Aykırı Kare</span>
         <strong class="sg-metric-v ${s.outlierCount > 0 ? 'sg-val-err' : ''}">${s.outlierCount}</strong>
       </div>
+      <div class="sg-metric">
+        <span class="sg-metric-k">Cihaz</span>
+        <strong class="sg-metric-v ${deviceCls}">${escapeHtml(state.deviceLabel)}</strong>
+      </div>
     `;
   }
 
@@ -646,18 +915,18 @@ export function initScaleGraphMode({
     if (nodes.length === 0) {
       dom.graphWrap.innerHTML = `
         <div class="sg-graph-empty">
-          Henüz denklem ağı boş. Soldan <b>Adım Adım Oynat</b> ile örnek akışı başlatın veya iki nesne çizip denklem ekleyin.
+          Henüz analiz sonucu yok. Soldan video çekip veya seçip <b>Yapay Zeka ile Otomatik Ölç</b> düğmesine bas; denklem ağı burada otomatik oluşur.
         </div>
       `;
       return;
     }
 
     const W = 540;
-    const H = 310;
+    const H = 300;
     const cx = W / 2;
     const cy = H / 2;
     const rx = nodes.length <= 2 ? 130 : Math.min(185, W * 0.36);
-    const ry = nodes.length <= 2 ? 60 : Math.min(108, H * 0.35);
+    const ry = nodes.length <= 2 ? 60 : Math.min(104, H * 0.35);
 
     const pos = new Map();
     nodes.forEach((n, idx) => {
@@ -668,7 +937,6 @@ export function initScaleGraphMode({
       });
     });
 
-    // Aynı düğüm çifti arasındaki çoklu kenarları grupla (üst üste binmesin)
     const pairGroups = new Map();
     obsList.forEach((o) => {
       const key = o.from < o.to ? `${o.from}__${o.to}` : `${o.to}__${o.from}`;
@@ -691,11 +959,10 @@ export function initScaleGraphMode({
         const nx = -dy / dist;
         const ny = dx / dist;
 
-        const spread = group.length > 1 ? (idxInGroup - (group.length - 1) / 2) * 34 : 0;
+        const spread = group.length > 1 ? (idxInGroup - (group.length - 1) / 2) * 32 : 0;
         const qx = mx + nx * spread;
         const qy = my + ny * spread;
 
-        // Eğri orta noktası (t=0.5)
         const lx = 0.25 * p1.x + 0.5 * qx + 0.25 * p2.x;
         const ly = 0.25 * p1.y + 0.5 * qy + 0.25 * p2.y;
 
@@ -752,7 +1019,7 @@ export function initScaleGraphMode({
     });
 
     dom.graphWrap.innerHTML = `
-      <svg class="sg-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Birikimli denklem ağı grafı">
+      <svg class="sg-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Otomatik denklem ağı grafı">
         ${edgesSvg.join('')}
         ${nodesSvg.join('')}
       </svg>
@@ -764,12 +1031,52 @@ export function initScaleGraphMode({
         if (!nid) return;
         state.selectedAnchorNodeId = nid;
         if (dom.anchorNodeSelect) dom.anchorNodeSelect.value = nid;
+        if (dom.refDetails) dom.refDetails.open = true;
         renderGraphSvg(state.solution);
       });
     });
   }
 
-  function renderAnchorPanel(sol) {
+  function renderSolvedTable(sol) {
+    if (!dom.tableBody) return;
+    const nodes = sol.nodes || [];
+    if (nodes.length === 0) {
+      dom.tableBody.innerHTML = `
+        <tr>
+          <td colspan="4" class="sg-table-empty">Henüz ölçülen nesne yok.</td>
+        </tr>
+      `;
+      return;
+    }
+
+    dom.tableBody.innerHTML = nodes
+      .map((n) => {
+        const statusBadge = n.isAnchor
+          ? '<span class="sg-badge sg-badge-ref">Referans</span>'
+          : n.resolved
+            ? '<span class="sg-badge sg-badge-ok">Çözüldü</span>'
+            : '<span class="sg-badge sg-badge-wait">Referans Bekliyor</span>';
+        const lenStr = n.resolved
+          ? `<strong>${fmtNum(n.lengthCm, n.lengthCm < 10 ? 2 : 1)} cm</strong> <span class="sg-sub-m">(${fmtNum(n.lengthM, 2)} m)</span>`
+          : '<span class="sg-val-warn">?</span>';
+        const uncStr =
+          n.resolved && n.uncertaintyPct !== null
+            ? `±%${fmtNum(n.uncertaintyPct, 1)}`
+            : '—';
+
+        return `
+          <tr>
+            <td>${escapeHtml(n.label)}</td>
+            <td>${lenStr}</td>
+            <td class="sg-cell-muted">${uncStr}</td>
+            <td>${statusBadge}</td>
+          </tr>
+        `;
+      })
+      .join('');
+  }
+
+  function renderReferenceOverride(sol) {
     if (!dom.anchorNodeSelect) return;
     const nodes = sol.nodes || [];
     const current = state.selectedAnchorNodeId || (nodes[0] ? nodes[0].id : '');
@@ -777,7 +1084,7 @@ export function initScaleGraphMode({
 
     dom.anchorNodeSelect.innerHTML =
       nodes.length === 0
-        ? '<option value="">— Önce nesne ekleyin —</option>'
+        ? '<option value="">— Henüz tespit edilen nesne yok —</option>'
         : nodes
             .map(
               (n) =>
@@ -785,10 +1092,14 @@ export function initScaleGraphMode({
             )
             .join('');
 
+    if (dom.anchorApplyBtn) {
+      dom.anchorApplyBtn.disabled = nodes.length === 0;
+    }
+
     if (dom.activeAnchorsList) {
       if (state.anchors.length === 0) {
         dom.activeAnchorsList.innerHTML =
-          '<span class="sg-muted-note">Henüz referans tanımlı değil — tüm nesneler <b>?</b> (göreli oran) durumunda.</span>';
+          '<span class="sg-muted-note">Referans atanmadı — AI otomatik referans bulamazsa buradan tek bir nesneye gerçek uzunluk girebilirsin.</span>';
       } else {
         dom.activeAnchorsList.innerHTML = state.anchors
           .map((a) => {
@@ -805,118 +1116,85 @@ export function initScaleGraphMode({
 
         dom.activeAnchorsList.querySelectorAll('[data-remove-anchor]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const nid = btn.getAttribute('data-remove-anchor');
-            state.anchors = state.anchors.filter((a) => a.nodeId !== nid);
+            const rid = btn.getAttribute('data-remove-anchor');
+            state.anchors = state.anchors.filter((a) => a.nodeId !== rid);
             recomputeSolution();
-            notifyStatus('Referans kaldırıldı. Ağ güncellendi.', 'info');
           });
         });
       }
     }
   }
 
-  function renderSolvedTable(sol) {
-    if (!dom.solvedTbody) return;
-    const nodes = sol.nodes || [];
-    if (nodes.length === 0) {
-      dom.solvedTbody.innerHTML =
-        '<tr><td colspan="5" class="sg-table-empty">Henüz ölçülen nesne yok.</td></tr>';
-      return;
-    }
-
-    dom.solvedTbody.innerHTML = nodes
-      .map((n) => {
-        const statusBadge = n.isAnchor
-          ? '<span class="sg-badge sg-badge-ref">Referans</span>'
-          : n.resolved
-            ? '<span class="sg-badge sg-badge-ok">Çözüldü</span>'
-            : '<span class="sg-badge sg-badge-wait">Bekliyor</span>';
-        const lengthText = n.resolved
-          ? `<strong>${fmtNum(n.lengthCm, 1)} cm</strong> <small class="sg-sub-m">(${fmtNum(n.lengthM, 2)} m)</small>`
-          : '<span class="sg-val-warn">?</span>';
-        const uncText =
-          n.uncertaintyPct !== null && n.uncertaintyPct !== undefined
-            ? `±%${fmtNum(n.uncertaintyPct, 1)}`
-            : '—';
-
-        return `
-          <tr>
-            <td><strong>${escapeHtml(n.label)}</strong></td>
-            <td>${statusBadge}</td>
-            <td>${lengthText}</td>
-            <td>${uncText}</td>
-            <td class="sg-cell-muted">${escapeHtml(n.source)}</td>
-          </tr>
-        `;
-      })
-      .join('');
-  }
-
   function renderObservationStream(sol) {
     if (!dom.obsList) return;
-    const obsList = sol.observations || [];
-    if (obsList.length === 0) {
+    const list = sol.observations || [];
+    if (dom.obsCount) {
+      dom.obsCount.textContent = String(list.length);
+    }
+    if (list.length === 0) {
       dom.obsList.innerHTML =
-        '<div class="sg-stream-empty">Henüz kaydedilmiş kare denklemi yok.</div>';
+        '<div class="sg-stream-empty">AI tarafından çıkarılan kare denklemleri burada listelenir.</div>';
       return;
     }
 
     const labelById = new Map(state.nodes.map((n) => [n.id, n.label]));
 
-    // En yeni üstte görünsün
-    const ordered = [...obsList].reverse();
-    dom.obsList.innerHTML = ordered
+    dom.obsList.innerHTML = list
+      .slice()
+      .reverse()
       .map((o) => {
-        const nameA = labelById.get(o.from) || o.from;
-        const nameB = labelById.get(o.to) || o.to;
-        const errStr = `%${fmtNum(o.errorPct, 1)}`;
+        const aName = labelById.get(o.from) || o.from;
+        const bName = labelById.get(o.to) || o.to;
+        const outlierBadge = o.isOutlier
+          ? `<span class="sg-badge sg-badge-err">Aykırı (%${fmtNum(o.errorPct, 1)})</span>`
+          : '';
+        const metaParts = [];
+        if (o.frameId) metaParts.push(o.frameId);
+        if (o.pxA && o.pxB) metaParts.push(`${Math.round(o.pxA)}px / ${Math.round(o.pxB)}px`);
+        if (o.depthA && o.depthB) metaParts.push(`d=${fmtNum(o.depthA, 1)} / ${fmtNum(o.depthB, 1)}`);
+        if (o.note) metaParts.push(o.note);
+
         return `
           <div class="sg-obs-row ${o.isOutlier ? 'sg-obs-outlier' : ''}">
             <div class="sg-obs-main">
               <div class="sg-obs-title">
-                <span class="sg-obs-frame">${escapeHtml(o.frameId || 'Kare')}</span>
-                <strong>${escapeHtml(nameA)}</strong> = <code>${fmtNum(o.ratio, 2)}</code> × <strong>${escapeHtml(nameB)}</strong>
-                ${o.isOutlier ? '<span class="sg-badge sg-badge-err">AYKIRI</span>' : ''}
+                <strong>${escapeHtml(aName)}</strong> / <strong>${escapeHtml(bName)}</strong>
+                <code>= ×${fmtNum(o.ratio, 3)}</code>
+                ${outlierBadge}
               </div>
-              <div class="sg-obs-meta">
-                <span>Hata: <b>${errStr}</b></span>
-                <span>Güven: ${Math.round((o.confidence || 1) * 100)}%</span>
-                ${o.note ? `<span class="sg-obs-note">${escapeHtml(o.note)}</span>` : ''}
-              </div>
+              <div class="sg-obs-meta">${escapeHtml(metaParts.join(' · '))}</div>
             </div>
-            <button type="button" class="sg-obs-del" data-del-obs="${escapeHtml(o.id)}" title="Denklemi sil">Sil</button>
           </div>
         `;
       })
       .join('');
+  }
 
-    dom.obsList.querySelectorAll('[data-del-obs]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const oid = btn.getAttribute('data-del-obs');
-        state.observations = state.observations.filter((o) => o.id !== oid);
-        recomputeSolution();
-        notifyStatus('Denklem ağdan silindi ve çözüm güncellendi.', 'info');
-      });
+  function applyManualReference(cmVal, labelText) {
+    const nodeId = state.selectedAnchorNodeId || (dom.anchorNodeSelect ? dom.anchorNodeSelect.value : '');
+    const cm = Number(cmVal);
+    if (!nodeId || !Number.isFinite(cm) || cm <= 0) {
+      notifyStatus('Referans sabitlemek için bir nesne seçip pozitif cm değeri girin.', 'warn');
+      return;
+    }
+    state.anchors = state.anchors.filter((a) => a.nodeId !== nodeId);
+    state.anchors.push({
+      nodeId,
+      cm,
+      label: labelText || 'Kullanıcı Referansı',
     });
+    recomputeSolution();
+    notifyStatus(`Referans güncellendi (${fmtNum(cm, 2)} cm) — tüm ağ yeniden çözüldü.`, 'ok');
   }
-
-  function renderNodeSuggestions() {
-    if (!dom.nodeDatalist) return;
-    const names = new Set(DEFAULT_OBJECT_SUGGESTIONS);
-    for (const n of state.nodes) names.add(n.label);
-    dom.nodeDatalist.innerHTML = Array.from(names)
-      .map((name) => `<option value="${escapeHtml(name)}"></option>`)
-      .join('');
-  }
-
-  // ---- JSON Dışa Aktar ----
 
   function exportJson() {
     const payload = {
+      mode: 'videofem_scale_graph_auto_v2',
       exportedAt: new Date().toISOString(),
-      mode: 'scale-graph',
-      scenarioId: state.scenarioId,
-      solverSource: state.solverSource,
+      isDemoPreview: state.isDemoMode,
+      device: state.deviceLabel,
+      framesProcessed: state.framesProcessed,
+      apiUrl,
       nodes: state.nodes,
       observations: state.observations,
       anchors: state.anchors,
@@ -925,14 +1203,12 @@ export function initScaleGraphMode({
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const day = new Date().toISOString().slice(0, 10);
     a.href = url;
-    a.download = `videofem-olcek-agi-${day}.json`;
+    a.download = `videofem-olcek-${Date.now()}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notifyStatus('Denklem ağı ve çözülen ölçüler JSON olarak indirildi.', 'ok');
   }
 
   // ---- DOM Kurulumu ----
@@ -940,482 +1216,307 @@ export function initScaleGraphMode({
   function buildDom() {
     rootEl = document.createElement('div');
     rootEl.className = 'sg-root';
-    rootEl.innerHTML = `
-      <datalist id="sg-object-suggestions"></datalist>
 
-      <div class="sg-topbar">
+    const presetButtonsHtml = PRESET_ANCHORS.map(
+      (p) =>
+        `<button type="button" class="sg-preset-btn" data-preset-cm="${p.cm}" data-preset-label="${escapeHtml(p.label)}">${escapeHtml(p.label)} <span>${escapeHtml(p.hint)}</span></button>`,
+    ).join('');
+
+    rootEl.innerHTML = `
+      <header class="sg-topbar">
         <div class="sg-topbar-left">
-          <div class="sg-title-wrap">
-            <h2 class="sg-title">Ölçek Sistemi · Birikimli Denklem Ağı</h2>
-            <span class="sg-solver-badge" data-ref="solverBadge">Yerel IRLS Huber Çözücü</span>
-          </div>
-          <div class="sg-status-banner" data-ref="statusBanner" data-level="info">
-            Kamerayı açın veya örnek video akışını oynatarak denklem ağının zincirleme çözümünü izleyin.
-          </div>
+          <h2 class="sg-title">ÖLÇEK SİSTEMİ · OTOMATİK VİDEO ANALİZİ</h2>
+          <p class="sg-subtitle">Sadece videoyu çek veya yükle — nesne tespiti, takip, derinlik ve denklem ağı otomatik çalışır.</p>
         </div>
-        <div class="sg-topbar-actions">
-          <button type="button" class="sg-btn sg-btn-ghost" data-ref="exportBtn">JSON Dışa Aktar</button>
-          <button type="button" class="sg-btn sg-btn-ghost" data-ref="resetBtn">Sıfırla</button>
+        <div class="sg-topbar-right">
+          <span class="sg-worker-pill" data-ref="workerPill" data-status="checking">GPU/AI sunucusu kontrol ediliyor…</span>
+          <button type="button" class="sg-btn sg-btn-sm sg-btn-ghost" data-ref="workerToggleBtn" aria-expanded="false">İşçi Adresi</button>
         </div>
+      </header>
+
+      <div class="sg-worker-bar" data-ref="workerConfigBar" hidden>
+        <label class="sg-worker-label" for="sg-worker-url-input">Özel GPU/AI İşçi Adresi</label>
+        <input id="sg-worker-url-input" type="url" class="sg-input sg-worker-input" data-ref="workerUrlInput" placeholder="https://gpu-sunucun.ornek.com veya http://127.0.0.1:8080" />
+        <button type="button" class="sg-btn sg-btn-sm sg-btn-primary" data-ref="workerSaveBtn">Kaydet &amp; Bağlan</button>
+        <button type="button" class="sg-btn sg-btn-sm sg-btn-ghost" data-ref="workerResetBtn">Varsayılan</button>
       </div>
 
       <div class="sg-grid">
-        <!-- SOL KOLON: Kamera, Kare Yakalama, Çizim ve Demo Akışı -->
-        <section class="sg-col sg-col-left" aria-label="Kamera ve Kare Ölçümü">
+        <!-- SOL KOLON: Sadece Video Alma -->
+        <section class="sg-col sg-col-left" aria-label="Video Alma ve Otomatik Analiz">
           <div class="sg-card">
-            <div class="sg-toolbar">
-              <div class="sg-toolbar-group">
-                <button type="button" class="sg-btn sg-btn-primary" data-ref="camToggleBtn">Kamerayı Aç</button>
-                <button type="button" class="sg-btn" data-ref="freezeBtn" disabled>Kare Dondur &amp; Ölç</button>
-              </div>
-              <div class="sg-toolbar-group sg-demo-controls">
-                <label class="sg-sr-only" for="sg-demo-select">Örnek Video Akışı</label>
-                <select id="sg-demo-select" class="sg-select" data-ref="demoSelect" title="Örnek Video Akışı (Demo)">
-                  <option value="oda">Oda Taraması (Bozuk Para → Duvar)</option>
-                  <option value="saha">Saha / Cephe (Kredi Kartı → Kolon)</option>
-                </select>
-                <button type="button" class="sg-btn sg-btn-accent" data-ref="demoPlayBtn">Adım Adım Oynat</button>
-              </div>
+            <div class="sg-card-head">
+              <h3 class="sg-card-title">1. Video Al <small>Kamera veya Galeri</small></h3>
+              <span class="sg-video-meta" data-ref="videoMetaChip" hidden></span>
             </div>
 
-            <div class="sg-viewport" data-ref="viewport">
+            <div class="sg-viewport">
               <video class="sg-video" data-ref="video" playsinline muted hidden></video>
-              <canvas class="sg-freeze-canvas" data-ref="freezeCanvas" hidden></canvas>
-              <canvas class="sg-overlay-canvas" data-ref="overlayCanvas" width="640" height="360"></canvas>
+              <div class="sg-rec-badge" data-ref="recBadge" hidden>
+                <span class="sg-rec-dot" aria-hidden="true"></span>
+                <span data-ref="recBadgeText">KAYIT 00:00</span>
+              </div>
               <div class="sg-viewport-empty" data-ref="viewportEmpty">
-                <p><strong>Çizim Alanı Hazır</strong></p>
-                <p>Kamerayı açıp kare dondurabilir, <b>Adım Adım Oynat</b> ile demo akışını izleyebilir veya doğrudan bu alan üzerinde iki çizgi sürükleyebilirsiniz.</p>
+                <div class="sg-empty-icon" aria-hidden="true">◉</div>
+                <p><strong>Sadece videoyu çek veya yükle.</strong></p>
+                <p>Çizim, derinlik ayarı veya manuel denklem yok — yapay zekâ ve GPU tüm nesneleri otomatik ölçer.</p>
               </div>
             </div>
 
-            <div class="sg-draw-bar">
-              <div class="sg-line-pills" role="group" aria-label="Aktif ölçüm çizgisi">
-                <button type="button" class="sg-pill sg-pill-a sg-pill-active" data-ref="pillA">Nesne A (Yeşil)</button>
-                <button type="button" class="sg-pill sg-pill-b" data-ref="pillB">Nesne B (Turuncu)</button>
-              </div>
-              <button type="button" class="sg-btn sg-btn-sm sg-btn-ghost" data-ref="clearLinesBtn">Çizgileri Temizle</button>
+            <div class="sg-action-row">
+              <button type="button" class="sg-btn sg-btn-primary" data-ref="camActionBtn">Kamerayı Aç</button>
+              <button type="button" class="sg-btn sg-btn-ghost" data-ref="camCloseBtn" hidden>Kamerayı Kapat</button>
+              <button type="button" class="sg-btn" data-ref="pickVideoBtn">Galeriden Video Seç</button>
+              <input type="file" accept="video/*" class="sg-sr-only" data-ref="fileInput" />
             </div>
 
-            <div class="sg-pair-inputs">
-              <div class="sg-obj-box sg-obj-a">
-                <label class="sg-label">Nesne A (Yeşil)</label>
-                <input type="text" class="sg-input" data-ref="nameAInput" list="sg-object-suggestions" value="Masa Uzunluğu" placeholder="Örn: masa" />
-                <div class="sg-slider-row">
-                  <span>Derinlik d<sub>A</sub></span>
-                  <input type="range" min="0.5" max="10" step="0.1" value="2.2" data-ref="depthASlider" />
-                  <strong data-ref="depthAVal">2,2</strong>
-                </div>
-                <div class="sg-slider-row">
-                  <span>Açı θ<sub>A</sub></span>
-                  <input type="range" min="-60" max="60" step="1" value="0" data-ref="angleASlider" />
-                  <strong data-ref="angleAVal">0°</strong>
-                </div>
-              </div>
-
-              <div class="sg-obj-box sg-obj-b">
-                <label class="sg-label">Nesne B (Turuncu)</label>
-                <input type="text" class="sg-input" data-ref="nameBInput" list="sg-object-suggestions" value="Sandalye Genişliği" placeholder="Örn: sandalye" />
-                <div class="sg-slider-row">
-                  <span>Derinlik d<sub>B</sub></span>
-                  <input type="range" min="0.5" max="10" step="0.1" value="1.8" data-ref="depthBSlider" />
-                  <strong data-ref="depthBVal">1,8</strong>
-                </div>
-                <div class="sg-slider-row">
-                  <span>Açı θ<sub>B</sub></span>
-                  <input type="range" min="-60" max="60" step="1" value="0" data-ref="angleBSlider" />
-                  <strong data-ref="angleBVal">0°</strong>
-                </div>
+            <div class="sg-post-capture" data-ref="postCaptureBar" hidden>
+              <button type="button" class="sg-btn sg-btn-accent sg-btn-full" data-ref="analyzeBtn">Yapay Zeka ile Otomatik Ölç</button>
+              <div class="sg-secondary-row">
+                <button type="button" class="sg-btn sg-btn-sm" data-ref="downloadVideoBtn">Videoyu İndir</button>
+                <button type="button" class="sg-btn sg-btn-sm sg-btn-ghost" data-ref="clearVideoBtn">Temizle</button>
               </div>
             </div>
 
-            <div class="sg-formula-box" data-ref="formulaReadout"></div>
-
-            <div class="sg-draw-footer">
-              <button type="button" class="sg-btn sg-btn-accent sg-btn-full" data-ref="addDrawnEqBtn" disabled>
-                Denklem Ekle
-              </button>
-            </div>
+            <div class="sg-notice" data-ref="analysisNotice" hidden role="status"></div>
           </div>
 
-          <!-- Hızlı Manuel Denklem Formu -->
           <div class="sg-card">
-            <h3 class="sg-card-title">Hızlı Denklem Ekle <small>(A = k × B)</small></h3>
-            <form class="sg-manual-form" data-ref="manualForm">
-              <div class="sg-manual-row">
-                <input type="text" class="sg-input" data-ref="manualA" list="sg-object-suggestions" placeholder="Nesne A (ör. masa)" required />
-                <span class="sg-eq-sym">=</span>
-                <input type="number" class="sg-input sg-input-num" data-ref="manualRatio" step="0.01" min="0.01" placeholder="oran (2.6)" required />
-                <span class="sg-eq-sym">×</span>
-                <input type="text" class="sg-input" data-ref="manualB" list="sg-object-suggestions" placeholder="Nesne B (ör. sandalye)" required />
-              </div>
-              <div class="sg-manual-row sg-manual-row-2">
-                <input type="text" class="sg-input" data-ref="manualNote" placeholder="İsteğe bağlı kare notu (ör. yan açı teyidi)" />
-                <button type="submit" class="sg-btn sg-btn-primary">Hızlı Ekle</button>
-              </div>
-            </form>
+            <div class="sg-card-head">
+              <h3 class="sg-card-title">2. Otomatik İşleme Hattı <small>5 Aşamalı AI/GPU</small></h3>
+            </div>
+            <ol class="sg-pipeline" data-ref="pipelineList"></ol>
+          </div>
+
+          <div class="sg-demo-footer">
+            <button type="button" class="sg-link-btn" data-ref="demoPreviewBtn">Örnek AI Çıktısını Önizle (Demo)</button>
+            <div class="sg-demo-switch" data-ref="demoSwitchBar" hidden>
+              <button type="button" class="sg-btn sg-btn-sm" data-ref="demoOdaBtn">Oda Örneği</button>
+              <button type="button" class="sg-btn sg-btn-sm" data-ref="demoSahaBtn">Saha / Cephe Örneği</button>
+            </div>
           </div>
         </section>
 
-        <!-- SAĞ KOLON: Birikimli Denklem Ağı, Referans ve Çözülen Ölçüler -->
-        <section class="sg-col sg-col-right" aria-label="Birikimli Denklem Ağı ve Çözücü">
+        <!-- SAĞ KOLON: Otomatik Çıkan Ölçüler & Denklem Ağı -->
+        <section class="sg-col sg-col-right" aria-label="Otomatik Ölçüm Sonuçları">
           <div class="sg-metrics" data-ref="metricsStrip"></div>
 
           <div class="sg-card">
             <div class="sg-card-head">
-              <h3 class="sg-card-title">Canlı Denklem Ağı Grafı</h3>
-              <span class="sg-legend">
-                <span class="sg-dot sg-dot-ok"></span>Çözüldü
-                <span class="sg-dot sg-dot-wait"></span>Belirsiz (?)
-                <span class="sg-dot sg-dot-err"></span>Aykırı
-              </span>
+              <div class="sg-card-title-row">
+                <h3 class="sg-card-title">Canlı Denklem Ağı Grafı</h3>
+                <span class="sg-badge sg-badge-demo" data-ref="demoBadge" hidden>ÖRNEK ÇIKTI</span>
+              </div>
+              <div class="sg-legend">
+                <span><i class="sg-dot sg-dot-ok"></i>Çözülen</span>
+                <span><i class="sg-dot sg-dot-wait"></i>Bekleyen</span>
+                <span><i class="sg-dot sg-dot-err"></i>Aykırı</span>
+              </div>
             </div>
             <div class="sg-graph-wrap" data-ref="graphWrap"></div>
           </div>
 
           <div class="sg-card">
             <div class="sg-card-head">
-              <h3 class="sg-card-title">Tek Referans ile Zincirleme Çöz</h3>
-              <button type="button" class="sg-btn sg-btn-sm sg-btn-ghost" data-ref="clearAnchorsBtn">Referansları Temizle</button>
+              <h3 class="sg-card-title">Ölçülen Nesneler</h3>
+              <button type="button" class="sg-btn sg-btn-sm sg-btn-ghost" data-ref="exportJsonBtn" disabled>JSON Dışa Aktar</button>
             </div>
-            <div class="sg-anchor-controls">
-              <select class="sg-select" data-ref="anchorNodeSelect" aria-label="Referans nesnesi seç"></select>
-              <input type="number" class="sg-input sg-input-num" data-ref="anchorCmInput" step="0.001" min="0.1" placeholder="Gerçek boyut (cm)" />
-              <button type="button" class="sg-btn sg-btn-accent" data-ref="applyAnchorBtn">Referansı Uygula ve Ağı Çöz</button>
-            </div>
-            <div class="sg-preset-row" data-ref="presetRow">
-              ${PRESET_ANCHORS.map(
-                (p) =>
-                  `<button type="button" class="sg-preset-btn" data-preset-cm="${p.cm}" data-preset-label="${escapeHtml(p.label)}">${escapeHtml(p.label)} <span>${escapeHtml(p.hint)}</span></button>`,
-              ).join('')}
-            </div>
-            <div class="sg-active-anchors" data-ref="activeAnchorsList"></div>
-          </div>
-
-          <div class="sg-card">
-            <h3 class="sg-card-title">Çözülen Ölçüler</h3>
             <div class="sg-table-wrap">
               <table class="sg-table">
                 <thead>
                   <tr>
                     <th>Nesne</th>
-                    <th>Durum</th>
-                    <th>Hesaplanan Uzunluk</th>
+                    <th>Uzunluk (cm / m)</th>
                     <th>Belirsizlik</th>
-                    <th>Kaynak</th>
+                    <th>Durum</th>
                   </tr>
                 </thead>
-                <tbody data-ref="solvedTbody"></tbody>
+                <tbody data-ref="tableBody"></tbody>
               </table>
             </div>
+
+            <details class="sg-ref-details" data-ref="refDetails">
+              <summary class="sg-details-summary">İsteğe Bağlı Referans Sabitleme</summary>
+              <div class="sg-ref-body">
+                <div class="sg-anchor-controls">
+                  <select class="sg-select" data-ref="anchorNodeSelect" aria-label="Referans nesnesi"></select>
+                  <input type="number" step="0.01" min="0.1" class="sg-input sg-input-num" data-ref="anchorCmInput" placeholder="cm (ör. 90)" />
+                  <button type="button" class="sg-btn sg-btn-accent sg-btn-sm" data-ref="anchorApplyBtn">Sabitle</button>
+                </div>
+                <div class="sg-preset-row">${presetButtonsHtml}</div>
+                <div class="sg-active-anchors" data-ref="activeAnchorsList"></div>
+              </div>
+            </details>
           </div>
 
-          <div class="sg-card">
-            <h3 class="sg-card-title">Biriken Denklem Akışı</h3>
+          <details class="sg-card sg-stream-details">
+            <summary class="sg-details-summary">
+              <span>AI Denklem Akışı</span>
+              <span class="sg-count-pill" data-ref="obsCount">0</span>
+            </summary>
             <div class="sg-obs-list" data-ref="obsList"></div>
-          </div>
+          </details>
         </section>
       </div>
     `;
 
-    // Referansları topla
     rootEl.querySelectorAll('[data-ref]').forEach((el) => {
       dom[el.getAttribute('data-ref')] = el;
     });
-    dom.nodeDatalist = rootEl.querySelector('#sg-object-suggestions');
 
-    bindEvents();
-    renderNodeSuggestions();
-    updateLiveFormula();
-    recomputeSolution();
-    updateCameraUI();
-    container.appendChild(rootEl);
-  }
-
-  function bindEvents() {
-    dom.camToggleBtn.addEventListener('click', () => {
-      if (state.cameraActive) stopCamera();
-      else startCamera();
-    });
-
-    dom.freezeBtn.addEventListener('click', toggleFreezeFrame);
-
-    dom.demoSelect.addEventListener('change', () => {
-      state.scenarioId = dom.demoSelect.value;
-      if (state.demoPlaying) {
-        stopDemo();
-        startDemoPlayback();
+    // Olay Dinleyicileri
+    dom.workerToggleBtn.addEventListener('click', () => {
+      state.workerPanelOpen = !state.workerPanelOpen;
+      renderWorkerStatus();
+      if (state.workerPanelOpen && dom.workerUrlInput) {
+        dom.workerUrlInput.focus();
       }
     });
 
-    dom.demoPlayBtn.addEventListener('click', startDemoPlayback);
-    dom.resetBtn.addEventListener('click', () => resetAll());
-    dom.exportBtn.addEventListener('click', exportJson);
-
-    // Çizgi seçici
-    const setActiveLine = (which) => {
-      state.activeLine = which;
-      dom.pillA.classList.toggle('sg-pill-active', which === 'A');
-      dom.pillB.classList.toggle('sg-pill-active', which === 'B');
-    };
-    dom.pillA.addEventListener('click', () => setActiveLine('A'));
-    dom.pillB.addEventListener('click', () => setActiveLine('B'));
-
-    dom.clearLinesBtn.addEventListener('click', () => {
-      state.lineA = null;
-      state.lineB = null;
-      setActiveLine('A');
-      drawOverlayCanvas();
-      updateCameraUI();
+    dom.workerSaveBtn.addEventListener('click', () => {
+      state.workerBase = normalizeWorkerBase(dom.workerUrlInput.value);
+      saveWorkerUrl(state.workerBase);
+      checkWorkerCapabilities();
     });
 
-    // Pointer ile çizim
-    dom.overlayCanvas.addEventListener('pointerdown', (ev) => {
-      ev.preventDefault();
-      stopDemo();
-      state.demoCurrentFrame = null;
-      dom.overlayCanvas.setPointerCapture?.(ev.pointerId);
-      const pt = getCanvasCoords(ev);
-      state.drawing = true;
-      const line = { x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, px: 0 };
-      if (state.activeLine === 'A') state.lineA = line;
-      else state.lineB = line;
-      updateCameraUI();
-      drawOverlayCanvas();
+    dom.workerResetBtn.addEventListener('click', () => {
+      state.workerBase = '';
+      saveWorkerUrl('');
+      if (dom.workerUrlInput) dom.workerUrlInput.value = '';
+      checkWorkerCapabilities();
     });
 
-    dom.overlayCanvas.addEventListener('pointermove', (ev) => {
-      if (!state.drawing) return;
-      const pt = getCanvasCoords(ev);
-      const line = state.activeLine === 'A' ? state.lineA : state.lineB;
-      if (!line) return;
-      line.x2 = pt.x;
-      line.y2 = pt.y;
-      line.px = linePixelLength(line);
-      drawOverlayCanvas();
-    });
-
-    const finishDraw = () => {
-      if (!state.drawing) return;
-      state.drawing = false;
-      const line = state.activeLine === 'A' ? state.lineA : state.lineB;
-      if (line && line.px < 6) {
-        if (state.activeLine === 'A') state.lineA = null;
-        else state.lineB = null;
-      } else if (state.activeLine === 'A' && !state.lineB) {
-        setActiveLine('B');
+    dom.camActionBtn.addEventListener('click', () => {
+      if (!state.cameraActive) {
+        openCamera();
+      } else if (!state.recording) {
+        startRecording();
+      } else {
+        stopRecording();
       }
-      drawOverlayCanvas();
-    };
-    dom.overlayCanvas.addEventListener('pointerup', finishDraw);
-    dom.overlayCanvas.addEventListener('pointercancel', finishDraw);
-
-    // Derinlik ve açı sürgüleri
-    dom.nameAInput.addEventListener('input', () => {
-      state.nameA = dom.nameAInput.value;
-    });
-    dom.nameBInput.addEventListener('input', () => {
-      state.nameB = dom.nameBInput.value;
     });
 
-    dom.depthASlider.addEventListener('input', () => {
-      state.depthA = Number(dom.depthASlider.value);
-      dom.depthAVal.textContent = fmtNum(state.depthA, 1);
-      updateLiveFormula();
-    });
-    dom.depthBSlider.addEventListener('input', () => {
-      state.depthB = Number(dom.depthBSlider.value);
-      dom.depthBVal.textContent = fmtNum(state.depthB, 1);
-      updateLiveFormula();
-    });
-    dom.angleASlider.addEventListener('input', () => {
-      state.angleA = Number(dom.angleASlider.value);
-      dom.angleAVal.textContent = `${state.angleA}°`;
-      updateLiveFormula();
-    });
-    dom.angleBSlider.addEventListener('input', () => {
-      state.angleB = Number(dom.angleBSlider.value);
-      dom.angleBVal.textContent = `${state.angleB}°`;
-      updateLiveFormula();
+    dom.camCloseBtn.addEventListener('click', () => {
+      stopCameraStream();
     });
 
-    // Çizilen iki nesneden denklem ekle
-    dom.addDrawnEqBtn.addEventListener('click', () => {
-      if (!state.lineA || !state.lineB) return;
-      const labelA = (dom.nameAInput.value || '').trim();
-      const labelB = (dom.nameBInput.value || '').trim();
-      if (!labelA || !labelB) {
-        notifyStatus('Lütfen her iki nesne için de ad girin.', 'warn');
-        return;
-      }
-      const nodeA = ensureNode(labelA);
-      const nodeB = ensureNode(labelB);
-      if (nodeA.id === nodeB.id) {
-        notifyStatus('Nesne A ve Nesne B farklı olmalıdır.', 'warn');
-        return;
-      }
-      const res = computeDepthCorrectedRatio({
-        pxA: state.lineA.px,
-        depthA: state.depthA,
-        pxB: state.lineB.px,
-        depthB: state.depthB,
-        angleADeg: state.angleA,
-        angleBDeg: state.angleB,
-      });
-      const frameLabel = `Kare #${String(state.frameCounter++).padStart(2, '0')}`;
-      state.observations.push({
-        id: `obs_${Date.now()}_${state.observations.length}`,
-        frameId: frameLabel,
-        from: nodeA.id,
-        to: nodeB.id,
-        pxA: Math.round(state.lineA.px),
-        pxB: Math.round(state.lineB.px),
-        depthA: state.depthA,
-        depthB: state.depthB,
-        angleADeg: state.angleA,
-        angleBDeg: state.angleB,
-        ratio: res.ratio,
-        confidence: 0.9,
-        note: `Tuval çizimi (dA=${fmtNum(state.depthA, 1)}, dB=${fmtNum(state.depthB, 1)})`,
-      });
-      state.lineA = null;
-      state.lineB = null;
-      setActiveLine('A');
-      drawOverlayCanvas();
-      recomputeSolution({ syncBackend: true });
-      notifyStatus(`${frameLabel} eklendi: ${nodeA.label} = ${fmtNum(res.ratio, 2)} × ${nodeB.label}`, 'ok');
+    dom.pickVideoBtn.addEventListener('click', () => {
+      if (dom.fileInput) dom.fileInput.click();
     });
 
-    // Hızlı manuel denklem formu
-    dom.manualForm.addEventListener('submit', (ev) => {
-      ev.preventDefault();
-      const labelA = (dom.manualA.value || '').trim();
-      const labelB = (dom.manualB.value || '').trim();
-      const ratio = Number(dom.manualRatio.value);
-      const note = (dom.manualNote.value || '').trim();
-
-      if (!labelA || !labelB || !Number.isFinite(ratio) || ratio <= 0) {
-        notifyStatus('Geçerli iki nesne adı ve pozitif bir oran girin.', 'warn');
-        return;
-      }
-      const nodeA = ensureNode(labelA);
-      const nodeB = ensureNode(labelB);
-      if (nodeA.id === nodeB.id) {
-        notifyStatus('Nesne A ve Nesne B farklı olmalıdır.', 'warn');
-        return;
-      }
-
-      const frameLabel = `Kare #${String(state.frameCounter++).padStart(2, '0')}`;
-      state.observations.push({
-        id: `obs_${Date.now()}_${state.observations.length}`,
-        frameId: frameLabel,
-        from: nodeA.id,
-        to: nodeB.id,
-        ratio,
-        confidence: 0.9,
-        note: note || 'Hızlı denklem girişi',
-      });
-      dom.manualRatio.value = '';
-      dom.manualNote.value = '';
-      recomputeSolution({ syncBackend: true });
-      notifyStatus(`${frameLabel} eklendi: ${nodeA.label} = ${fmtNum(ratio, 2)} × ${nodeB.label}`, 'ok');
+    dom.fileInput.addEventListener('change', (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (file) handleFileSelected(file);
     });
 
-    // Referans uygulama & hazır referanslar
+    dom.analyzeBtn.addEventListener('click', () => {
+      runAutomaticVideoAnalysis();
+    });
+
+    dom.downloadVideoBtn.addEventListener('click', () => {
+      downloadCurrentVideo();
+    });
+
+    dom.clearVideoBtn.addEventListener('click', () => {
+      clearVideo();
+    });
+
+    dom.demoPreviewBtn.addEventListener('click', () => {
+      loadDemoPreview(state.demoScenarioId || 'oda');
+    });
+
+    dom.demoOdaBtn.addEventListener('click', () => {
+      loadDemoPreview('oda');
+    });
+
+    dom.demoSahaBtn.addEventListener('click', () => {
+      loadDemoPreview('saha');
+    });
+
     dom.anchorNodeSelect.addEventListener('change', () => {
       state.selectedAnchorNodeId = dom.anchorNodeSelect.value;
       renderGraphSvg(state.solution);
     });
 
-    dom.presetRow.querySelectorAll('[data-preset-cm]').forEach((btn) => {
+    dom.anchorApplyBtn.addEventListener('click', () => {
+      applyManualReference(dom.anchorCmInput.value, 'Kullanıcı Referansı');
+    });
+
+    rootEl.querySelectorAll('[data-preset-cm]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const cm = btn.getAttribute('data-preset-cm');
-        dom.anchorCmInput.value = cm;
-        dom.anchorCmInput.dataset.presetLabel = btn.getAttribute('data-preset-label') || 'Referans';
+        const cm = Number(btn.getAttribute('data-preset-cm'));
+        const label = btn.getAttribute('data-preset-label') || 'Standart Referans';
+        if (dom.anchorCmInput) dom.anchorCmInput.value = String(cm);
+        applyManualReference(cm, label);
       });
     });
 
-    dom.applyAnchorBtn.addEventListener('click', () => {
-      const nodeId = dom.anchorNodeSelect.value;
-      const cm = Number(dom.anchorCmInput.value);
-      if (!nodeId) {
-        notifyStatus('Önce ağda bir referans nesnesi seçin.', 'warn');
-        return;
-      }
-      if (!Number.isFinite(cm) || cm <= 0) {
-        notifyStatus('Lütfen pozitif bir gerçek uzunluk (cm) girin veya hazır bir referans seçin.', 'warn');
-        return;
-      }
-      const label = dom.anchorCmInput.dataset.presetLabel || 'Özel Referans';
-      const idx = state.anchors.findIndex((a) => a.nodeId === nodeId);
-      const entry = { nodeId, cm, label };
-      if (idx >= 0) state.anchors[idx] = entry;
-      else state.anchors.push(entry);
-      delete dom.anchorCmInput.dataset.presetLabel;
+    dom.exportJsonBtn.addEventListener('click', exportJson);
 
-      recomputeSolution({ syncBackend: true });
-      const node = state.nodes.find((n) => n.id === nodeId);
-      notifyStatus(
-        `Referans uygulandı: ${node ? node.label : nodeId} = ${fmtNum(cm, 2)} cm → Ağ zincirleme çözüldü.`,
-        'ok',
-      );
-    });
-
-    dom.clearAnchorsBtn.addEventListener('click', () => {
-      state.anchors = [];
-      recomputeSolution();
-      notifyStatus('Tüm referanslar temizlendi. Nesneler yeniden göreli (?) durumuna döndü.', 'info');
-    });
+    container.appendChild(rootEl);
+    renderWorkerStatus();
+    renderPipeline();
+    updateVideoUI();
+    recomputeSolution();
   }
 
-  // ---- Dışa Aktarılan Yaşam Döngüsü API'si ----
+  // ---- Dışa Aktarılan Yaşam Döngüsü Sözleşmesi ----
 
   function mount() {
-    if (destroyed) {
-      throw new Error('destroy() çağrıldıktan sonra mount() kullanılamaz.');
-    }
+    if (destroyed) return;
     if (!rootEl) {
       buildDom();
     }
     rootEl.hidden = false;
     active = true;
-    recomputeSolution();
-    drawOverlayCanvas();
-    return api;
+    checkWorkerCapabilities();
   }
 
   function unmount() {
-    stopDemo();
-    stopCamera();
+    if (destroyed) return;
+    stopCameraStream();
+    clearProgressTimers();
+    if (dom.video) {
+      try {
+        dom.video.pause();
+      } catch (_) {}
+    }
     if (rootEl) {
       rootEl.hidden = true;
     }
     active = false;
-    return api;
   }
 
   function destroy() {
-    stopDemo();
-    stopCamera();
+    if (destroyed) return;
+    unmount();
+    revokeVideoUrl();
     if (rootEl && rootEl.parentNode) {
       rootEl.parentNode.removeChild(rootEl);
     }
     rootEl = null;
-    active = false;
     destroyed = true;
+    active = false;
   }
 
   function isActive() {
-    return active;
+    return active && !destroyed;
   }
 
   function getState() {
     return {
-      active,
-      scenarioId: state.scenarioId,
-      solverSource: state.solverSource,
+      active: isActive(),
+      workerBase: state.workerBase,
+      workerStatus: state.workerStatus,
+      workerDevice: state.workerDevice,
+      hasVideo: Boolean(state.videoBlob),
+      videoFilename: state.videoFilename,
       cameraActive: state.cameraActive,
-      cameraFrozen: state.cameraFrozen,
-      demoPlaying: state.demoPlaying,
+      recording: state.recording,
+      analyzing: state.analyzing,
+      isDemoMode: state.isDemoMode,
+      deviceLabel: state.deviceLabel,
+      framesProcessed: state.framesProcessed,
       nodes: state.nodes.map((n) => ({ ...n })),
       observations: state.observations.map((o) => ({ ...o })),
       anchors: state.anchors.map((a) => ({ ...a })),
@@ -1423,13 +1524,11 @@ export function initScaleGraphMode({
     };
   }
 
-  const api = {
+  return {
     mount,
     unmount,
     destroy,
     isActive,
     getState,
   };
-
-  return api;
 }

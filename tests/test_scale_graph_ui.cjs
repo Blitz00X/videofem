@@ -62,6 +62,86 @@ async function run() {
 
   test('scale-graph-ui.js modülü initScaleGraphMode fonksiyonunu dışa aktarır', () => {
     assert.strictEqual(typeof uiMod.initScaleGraphMode, 'function');
+    assert.throws(() => uiMod.initScaleGraphMode({}), /container/i);
+
+    const dummyContainer = { appendChild() {} };
+    const ctrl = uiMod.initScaleGraphMode({ container: dummyContainer });
+    assert.strictEqual(typeof ctrl.mount, 'function');
+    assert.strictEqual(typeof ctrl.unmount, 'function');
+    assert.strictEqual(typeof ctrl.destroy, 'function');
+    assert.strictEqual(typeof ctrl.isActive, 'function');
+    assert.strictEqual(typeof ctrl.getState, 'function');
+    assert.strictEqual(ctrl.isActive(), false);
+  });
+
+  test('scale-graph-ui.js ve CSS manuel çizim, kaydırıcı ve manuel denklem formu kalıntısı içermez', () => {
+    const uiSrc = fs.readFileSync(
+      path.resolve(__dirname, '../site/scale-graph/scale-graph-ui.js'),
+      'utf8',
+    );
+    const cssSrc = fs.readFileSync(
+      path.resolve(__dirname, '../site/scale-graph/scale-graph-ui.css'),
+      'utf8',
+    );
+
+    const forbiddenInUi = [
+      'type="range"',
+      'overlayCanvas',
+      'freezeCanvas',
+      'drawLineWithLabel',
+      'lineA',
+      'lineB',
+      'state.depthA',
+      'state.angleA',
+      'sg-slider-row',
+      'sg-manual-form',
+      'Kare Dondur',
+    ];
+    for (const token of forbiddenInUi) {
+      assert.strictEqual(
+        uiSrc.includes(token),
+        false,
+        `scale-graph-ui.js içinde manuel kalıntı bulundu: ${token}`,
+      );
+    }
+
+    const forbiddenInCss = [
+      'sg-slider-row',
+      'sg-manual-form',
+      'sg-overlay-canvas',
+      'sg-freeze-canvas',
+      'sg-draw-bar',
+      'input[type="range"]',
+    ];
+    for (const token of forbiddenInCss) {
+      assert.strictEqual(
+        cssSrc.includes(token),
+        false,
+        `scale-graph-ui.css içinde manuel kalıntı bulundu: ${token}`,
+      );
+    }
+
+    // Zorunlu otomatik video alma & AI/GPU analiz özellikleri mevcut olmalı
+    const requiredInUi = [
+      '/api/scale/video/capabilities',
+      '/api/scale/video/analyze',
+      'MediaRecorder',
+      'Yapay Zeka ile Otomatik Ölç',
+      'Video gönderiliyor',
+      'Kareler çıkarılıyor',
+      'Nesne tespiti ve takip (AI)',
+      'Derinlik ve denklem ağı üretimi',
+      'Global ölçek çözümü (cm / m)',
+      'ÖRNEK ÇIKTI',
+      'GPU İşçi Bağlı Değil (Statik Mod)',
+    ];
+    for (const token of requiredInUi) {
+      assert.strictEqual(
+        uiSrc.includes(token),
+        true,
+        `scale-graph-ui.js içinde zorunlu özellik eksik: ${token}`,
+      );
+    }
   });
 
   test('PRESET_ANCHORS 5 standart referansı içerir', () => {
