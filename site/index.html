@@ -40,6 +40,10 @@
   .classes button:disabled{opacity:.38;cursor:not-allowed;border-style:dashed}
 
   main{display:flex;min-height:0}
+  main[hidden]{display:none}
+  #classes[hidden]{display:none}
+  #scan-section{display:flex;flex-direction:column;min-height:0;grid-row:2 / 4;overflow:hidden;background:var(--bg)}
+  #scan-section[hidden]{display:none}
   #stage{flex:1;position:relative;min-width:0}
   canvas{display:block;width:100%;height:100%}
   #overlay{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink-2);font-size:13px;text-align:center;padding:24px;
@@ -86,7 +90,7 @@
   <nav class="bldgs" id="bldgs" aria-label="Bina seç"></nav>
 </header>
 <nav class="classes" id="classes" aria-label="Dijital ikiz sınıfı"></nav>
-<main>
+<main id="twin-main">
   <div id="stage">
     <canvas id="view"></canvas>
     <div id="labels"></div>
@@ -100,6 +104,7 @@
   </div>
   <aside id="panel"></aside>
 </main>
+<section id="scan-section" hidden aria-label="Kamera ile Tarama"></section>
 
 <script type="module">
 import * as THREE from 'three';
@@ -274,7 +279,12 @@ async function select(b, c) {
     console.error(e);
   }
 }
-$('bldgs').addEventListener('click', e => { const t = e.target.closest('button'); if (t) select(t.dataset.b, cur.c); });
+$('bldgs').addEventListener('click', e => {
+  const t = e.target.closest('button[data-b]');
+  if (!t) return;
+  if (scannerCtrl?.state().open) scannerCtrl.close();
+  select(t.dataset.b, cur.c);
+});
 $('classes').addEventListener('click', e => { const t = e.target.closest('button'); if (t && !t.disabled) select(cur.b, Number(t.dataset.c)); });
 $('rot').addEventListener('change', e => { controls.autoRotate = e.target.checked; });
 $('box').addEventListener('change', e => { boxGroup.visible = e.target.checked; });
@@ -296,9 +306,32 @@ renderer.setAnimationLoop(() => {
     l.el.style.left = ((v.x + 1) / 2 * w) + 'px'; l.el.style.top = ((1 - v.y) / 2 * h) + 'px';
   }
 });
-select(cur.b, cur.c);
-initMobileScanner({
+const scanSection = $('scan-section');
+const twinMain = $('twin-main');
+const classesNav = $('classes');
+let scanMode = false;
+
+function setScanMode(active) {
+  scanMode = !!active;
+  scanSection.hidden = !scanMode;
+  twinMain.hidden = scanMode;
+  classesNav.hidden = scanMode;
+  if (scanMode) {
+    document.querySelectorAll('#bldgs button[data-b]').forEach(b => b.setAttribute('aria-pressed', 'false'));
+    history.replaceState(null, '', '?mod=tara');
+  } else {
+    renderBldgs();
+    history.replaceState(null, '', `?bina=${cur.b}&sinif=${cur.c}`);
+    resize();
+  }
+}
+
+const scannerCtrl = initMobileScanner({
+  container: scanSection,
+  onOpen() { setScanMode(true); },
+  onClose() { setScanMode(false); },
   onPreviewBox({ W, L, H, meta } = {}) {
+    setScanMode(false);
     const wMm = Math.max(500, Number(W || 4) * 1000);
     const lMm = Math.max(500, Number(L || 3) * 1000);
     const hMm = Math.max(500, Number(H || 3) * 1000);
@@ -323,6 +356,8 @@ initMobileScanner({
       <p class="note">Mobil kamera taramasından otomatik üretilen ölçekli önizleme. Paketi indirip 3B rekonstrüksiyona aktarabilirsiniz.</p>`;
   }
 });
+select(cur.b, cur.c);
+if (params.get('mod') === 'tara') scannerCtrl.open();
 </script>
 </body>
 </html>
