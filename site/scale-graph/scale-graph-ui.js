@@ -66,6 +66,18 @@ function normalizeWorkerBase(raw) {
 
 function readSavedWorkerUrl() {
   try {
+    if (typeof window !== 'undefined' && window.location && window.location.search) {
+      const q = new URLSearchParams(window.location.search).get('worker');
+      const fromQuery = normalizeWorkerBase(q);
+      if (fromQuery && /^https?:\/\//i.test(fromQuery)) {
+        saveWorkerUrl(fromQuery);
+        return fromQuery;
+      }
+    }
+  } catch (_) {
+    // URLSearchParams erişimi kapalı olabilir
+  }
+  try {
     if (typeof localStorage !== 'undefined') {
       return normalizeWorkerBase(localStorage.getItem(WORKER_STORAGE_KEY) || '');
     }
@@ -1236,9 +1248,10 @@ export function initScaleGraphMode({
 
       <div class="sg-worker-bar" data-ref="workerConfigBar" hidden>
         <label class="sg-worker-label" for="sg-worker-url-input">Özel GPU/AI İşçi Adresi</label>
-        <input id="sg-worker-url-input" type="url" class="sg-input sg-worker-input" data-ref="workerUrlInput" placeholder="https://gpu-sunucun.ornek.com veya http://127.0.0.1:8080" />
+        <input id="sg-worker-url-input" type="url" class="sg-input sg-worker-input" data-ref="workerUrlInput" placeholder="https://xxxx.trycloudflare.com veya http://127.0.0.1:8000" />
         <button type="button" class="sg-btn sg-btn-sm sg-btn-primary" data-ref="workerSaveBtn">Kaydet &amp; Bağlan</button>
         <button type="button" class="sg-btn sg-btn-sm sg-btn-ghost" data-ref="workerResetBtn">Varsayılan</button>
+        <a class="sg-btn sg-btn-sm sg-btn-ghost" href="https://colab.research.google.com/github/Blitz00X/videofem/blob/site-dijital-ikiz/colab/videofem_gpu_worker.ipynb" target="_blank" rel="noopener noreferrer">Colab T4 GPU Başlat ↗</a>
       </div>
 
       <div class="sg-grid">
