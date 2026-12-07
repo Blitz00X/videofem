@@ -77,6 +77,7 @@
     .bldgs{margin-left:0}
   }
 </style>
+<link rel="stylesheet" href="./capture/scan-ui.css" />
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
 </head>
 <body>
@@ -104,6 +105,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 import { PLYLoader } from './vendor/PLYLoader.js';
+import { initMobileScanner } from './capture/scan-ui.js';
 
 const CLASSES = [
   { n: 1, t: 'Görsel temsil', s: 'Üretken YZ benzeri', need: 'Tek fotoğraftan üretken 3B model. Ölçü yok; henüz üretilmedi.' },
@@ -295,6 +297,32 @@ renderer.setAnimationLoop(() => {
   }
 });
 select(cur.b, cur.c);
+initMobileScanner({
+  onPreviewBox({ W, L, H, meta } = {}) {
+    const wMm = Math.max(500, Number(W || 4) * 1000);
+    const lMm = Math.max(500, Number(L || 3) * 1000);
+    const hMm = Math.max(500, Number(H || 3) * 1000);
+    clearScene();
+    addBlock(content, 0, wMm / 1000, 0, lMm / 1000, 0, hMm / 1000, '#3a5458');
+    addBox(wMm, lMm, hMm);
+    fit(wMm, lMm, hMm);
+    $('overlay').hidden = true;
+    $('tools').hidden = false;
+    $('ovl-wrap').hidden = true;
+    $('panel').innerHTML = `
+      <span class="pill">CANLI MOBİL TARAMA ÖNİZLEME</span>
+      <h1>Yeni Tarama (${esc(meta?.method || 'Otomatik ölçek')})</h1>
+      <div class="sub">Belirsizlik: ${esc(meta?.uncertaintyPct != null ? '±%' + fmt(meta.uncertaintyPct, 1) : '–')}</div>
+      <h2>Tahmini Ölçüler</h2>
+      <table>
+        <tr><td>En (W)</td><td class="ok">${fmt(wMm / 1000)} m</td></tr>
+        <tr><td>Boy (L)</td><td class="ok">${fmt(lMm / 1000)} m</td></tr>
+        <tr><td>Yükseklik (H)</td><td class="ok">${fmt(hMm / 1000)} m</td></tr>
+        <tr><td>FEM Kilidi</td><td class="${meta?.femReady ? 'ok' : 'warn'}">${meta?.femReady ? 'Açık (ölçek yeterli)' : 'Kilitli (kaba ön tahmin)'}</td></tr>
+      </table>
+      <p class="note">Mobil kamera taramasından otomatik üretilen ölçekli önizleme. Paketi indirip 3B rekonstrüksiyona aktarabilirsiniz.</p>`;
+  }
+});
 </script>
 </body>
 </html>

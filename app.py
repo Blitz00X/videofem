@@ -7,6 +7,7 @@ import threading
 from urllib.parse import urlsplit
 
 from fem import solve
+from scale.api_scale import estimate_scale_payload
 
 ROOT = Path(__file__).resolve().parent / 'web'
 SOLVE_LOCK = threading.Lock()
@@ -54,18 +55,28 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get('Origin')
         if not self.allowed():
             return self.json_response(403,{'error':'Farklı kaynaktan istek reddedildi.'})
-        if self.path != '/api/solve':
+        path = urlsplit(self.path).path
+        if path not in ('/api/solve','/api/scale/estimate'):
             return self.json_response(404,{'error':'Bulunamadı.'})
+        max_size = 524288 if path == '/api/scale/estimate' else 65536
         try:
             size = int(self.headers.get('Content-Length','0'))
         except ValueError:
             return self.json_response(400,{'error':'Geçersiz istek boyutu.'})
-        if not 0 < size <= 65536:
-            return self.json_response(413,{'error':'İstek 1–65536 bayt olmalı.'})
+        if not 0 < size <= max_size:
+            return self.json_response(413,{'error':f'İstek 1–{max_size} bayt olmalı.'})
         try:
             data = json.loads(self.rfile.read(size))
         except (ValueError,UnicodeError):
             return self.json_response(400,{'error':'Geçerli JSON gerekli.'})
+        if path == '/api/scale/estimate':
+            try:
+                result = estimate_scale_payload(data)
+            except ValueError as exc:
+                return self.json_response(422,{'error':str(exc)})
+            except Exception:
+                return self.json_response(500,{'error':'Ölçek hesabı tamamlanamadı; girdileri kontrol edin.'})
+            return self.json_response(200,result)
         if not SOLVE_LOCK.acquire(blocking=False):
             return self.json_response(429,{'error':'Bir analiz zaten çalışıyor; tamamlanmasını bekleyin.'})
         try:
