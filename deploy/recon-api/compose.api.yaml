@@ -1,0 +1,22 @@
+# ~/apps/videofem/compose.api.yaml (quilt-vps). Önünde qpa-caddy: /api/* -> videofem-api:8000
+services:
+  api:
+    build: ./repo/deploy/recon-api
+    image: videofem-api:latest
+    container_name: videofem-api
+    restart: unless-stopped
+    volumes:
+      - ./repo:/app:ro
+      - ./recon-jobs:/jobs
+      - ./recon-models:/models
+    environment:
+      VIDEOFEM_RECON_SKIP: dense
+    mem_limit: 2200m
+    cpus: 1.8
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    networks: [qpa_default]
+networks:
+  qpa_default:
+    external: true

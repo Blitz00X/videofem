@@ -1,0 +1,714 @@
+/* recon-result-ui.css — C3 stilleri.
+ *
+ * İki parçayı da bu dosya giydirir:
+ *   1) sonuç görüntüleyici → .vfrecon-r-*
+ *   2) "Video Yükle" bileşenine eklenen isteğe bağlı alanlar (Konumu ekle /
+ *      Bildiğin bir ölçü) → .vfrecon-extra-*   (recon-upload-ui.css bu görevde
+ *      değiştirilemediği için kurallar burada; sınıf adları çakışmaz.)
+ *
+ * Mobil öncelikli: temel ölçüler 375 px genişlikte okunur, 560 px üstünde ferahlar.
+ */
+
+.vfrecon-r,
+.vfrecon-extra {
+  --vfr-bg: #0d1416;
+  --vfr-panel: #151f22;
+  --vfr-panel-2: #1b2629;
+  --vfr-line: #2e4043;
+  --vfr-line-soft: #223033;
+  --vfr-ink: #edf4ef;
+  --vfr-ink-2: #a3b7b9;
+  --vfr-ink-3: #6f8a8d;
+  --vfr-accent: #bcf179;
+  --vfr-accent-ink: #101719;
+  --vfr-warn: #ffb478;
+  --vfr-err: #ff6b6b;
+  --vfr-ok: #7fc7ff;
+}
+
+.vfrecon-r,
+.vfrecon-r *,
+.vfrecon-r *::before,
+.vfrecon-r *::after,
+.vfrecon-extra,
+.vfrecon-extra * {
+  box-sizing: border-box;
+}
+
+/* `[hidden]` garanti: bu bileşenlerdeki `display: inline-flex/flex` kuralları
+ * tarayıcının varsayılan `[hidden] { display: none }` kuralını ezip gizli
+ * düğmeleri/panelleri görünür bırakıyordu (recon-upload-ui.css'in "İptal"
+ * düğmesi dâhil). Bu kural iki bileşenin tamamını kapsar. */
+.vfrecon [hidden],
+.vfrecon-r [hidden],
+.vfrecon-extra [hidden] {
+  display: none !important;
+}
+
+/* ========================================================================== */
+/* 1 · SONUÇ GÖRÜNTÜLEYİCİ                                                    */
+/* ========================================================================== */
+
+.vfrecon-r {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 12px 18px;
+  border: 1px solid var(--vfr-line);
+  border-radius: 14px;
+  background: var(--vfr-bg);
+  color: var(--vfr-ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vfrecon-r-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vfrecon-r-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.vfrecon-r-sub {
+  margin: 0;
+  color: var(--vfr-ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+/* ---- aşama çubuğu ---- */
+
+.vfrecon-r-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vfrecon-r-steps {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+  height: 8px;
+}
+
+.vfrecon-r-steps > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--vfr-panel-2);
+  transition: background 0.2s ease;
+}
+
+.vfrecon-r-steps > span[data-state="done"] {
+  background: var(--vfr-accent);
+}
+
+.vfrecon-r-steps > span[data-state="current"] {
+  background: var(--vfr-ok);
+  animation: vfrecon-r-pulse 1.4s ease-in-out infinite;
+}
+
+.vfrecon-r-steps > span[data-state="failed"] {
+  background: var(--vfr-err);
+}
+
+@keyframes vfrecon-r-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vfrecon-r-steps > span[data-state="current"] {
+    animation: none;
+  }
+}
+
+.vfrecon-r-stage {
+  margin: 0;
+  color: var(--vfr-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.vfrecon-r-stage-note {
+  margin: 0;
+  color: var(--vfr-ink-2);
+  font-size: 13px;
+}
+
+.vfrecon-r-alert {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 107, 107, 0.4);
+  border-radius: 10px;
+  background: rgba(255, 107, 107, 0.1);
+  color: var(--vfr-err);
+  font-size: 13px;
+}
+
+.vfrecon-r[data-phase="done"] .vfrecon-r-stage-note {
+  color: var(--vfr-accent);
+}
+
+.vfrecon-r[data-phase="done"] .vfrecon-r-progress {
+  display: none;
+}
+
+.vfrecon-r[data-phase="missing"] .vfrecon-r-alert,
+.vfrecon-r[data-phase="failed"] .vfrecon-r-alert {
+  border-color: rgba(255, 107, 107, 0.55);
+}
+
+/* ---- sonuç ---- */
+
+.vfrecon-r-result {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vfrecon-r-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--vfr-line-soft);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(188, 241, 121, 0.09), transparent 70%), var(--vfr-panel);
+}
+
+.vfrecon-r-hero-value {
+  margin: 0;
+  color: var(--vfr-accent);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.vfrecon-r-hero-note {
+  margin: 0;
+  color: var(--vfr-ink);
+  font-size: 13px;
+}
+
+.vfrecon-r-hero-cal {
+  margin: 4px 0 0;
+  color: var(--vfr-warn);
+  font-size: 12px;
+}
+
+.vfrecon-r[data-calibrated="true"] .vfrecon-r-hero-cal {
+  color: var(--vfr-ink-2);
+}
+
+.vfrecon-r-facts {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--vfr-line-soft);
+  border-radius: 12px;
+  background: var(--vfr-panel);
+}
+
+.vfrecon-r-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed var(--vfr-line-soft);
+}
+
+.vfrecon-r-facts > div:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.vfrecon-r-facts dt {
+  flex: 0 0 auto;
+  color: var(--vfr-ink-3);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.vfrecon-r-facts dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--vfr-ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 3B görüntüleyici ---- */
+
+.vfrecon-r-viewer-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vfrecon-r-viewer {
+  position: relative;
+  width: 100%;
+  min-height: 240px;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 1px solid var(--vfr-line);
+  border-radius: 12px;
+  background: #0d1416;
+  touch-action: none;
+}
+
+.vfrecon-r-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.vfrecon-r-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 16px;
+  color: var(--vfr-ink-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+.vfrecon-r-hint {
+  margin: 0;
+  color: var(--vfr-ink-3);
+  font-size: 11px;
+}
+
+/* ---- boyut tablosu ---- */
+
+.vfrecon-r-dims {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--vfr-line-soft);
+  border-radius: 12px;
+  background: var(--vfr-panel);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+.vfrecon-r-dims caption {
+  padding: 8px 10px 6px;
+  color: var(--vfr-ink-3);
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.vfrecon-r-dims th,
+.vfrecon-r-dims td {
+  padding: 8px 10px;
+  font-size: 13px;
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.vfrecon-r-dims thead th {
+  padding-top: 0;
+  color: var(--vfr-ink-3);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.vfrecon-r-dims tbody th {
+  color: var(--vfr-ink-2);
+  font-weight: 500;
+}
+
+.vfrecon-r-dims tbody tr + tr th,
+.vfrecon-r-dims tbody tr + tr td {
+  border-top: 1px solid var(--vfr-line-soft);
+}
+
+.vfrecon-r-dim-value {
+  color: var(--vfr-ink);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.vfrecon-r-dim-sigma {
+  color: var(--vfr-warn);
+  white-space: nowrap;
+}
+
+.vfrecon-r-dim-value small.vfrecon-r-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 180, 120, 0.5);
+  border-radius: 999px;
+  color: var(--vfr-warn);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  vertical-align: 1px;
+}
+
+/* ---- kaynaklar, uyarılar, önizlemeler ---- */
+
+.vfrecon-r-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--vfr-line-soft);
+  border-radius: 12px;
+  background: var(--vfr-panel);
+}
+
+.vfrecon-r-block h3 {
+  margin: 0;
+  color: var(--vfr-ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.vfrecon-r-sources,
+.vfrecon-r-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vfrecon-r-sources li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--vfr-line-soft);
+}
+
+.vfrecon-r-sources li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.vfrecon-r-sources li[data-used="false"] {
+  opacity: 0.55;
+}
+
+.vfrecon-r-source-name {
+  color: var(--vfr-ink);
+  font-size: 13px;
+}
+
+.vfrecon-r-source-meta {
+  color: var(--vfr-ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.vfrecon-r-source-note {
+  grid-column: 1 / -1;
+  color: var(--vfr-ink-3);
+  font-size: 12px;
+}
+
+.vfrecon-r-warnblock {
+  border-color: rgba(255, 180, 120, 0.35);
+  background: rgba(255, 180, 120, 0.07);
+}
+
+.vfrecon-r-warnings li {
+  position: relative;
+  padding-left: 14px;
+  color: var(--vfr-ink-2);
+  font-size: 13px;
+}
+
+.vfrecon-r-warnings li::before {
+  position: absolute;
+  left: 0;
+  color: var(--vfr-warn);
+  content: "!";
+  font-weight: 700;
+}
+
+.vfrecon-r-previews {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.vfrecon-r-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+}
+
+.vfrecon-r-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--vfr-line-soft);
+  border-radius: 10px;
+  background: var(--vfr-panel-2);
+}
+
+.vfrecon-r-figure figcaption {
+  color: var(--vfr-ink-3);
+  font-size: 11px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+.vfrecon-r-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vfrecon-r-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--vfr-line);
+  border-radius: 10px;
+  background: var(--vfr-panel-2);
+  color: var(--vfr-ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.vfrecon-r-btn:focus-visible {
+  outline: 2px solid var(--vfr-accent);
+  outline-offset: 2px;
+}
+
+.vfrecon-r-btn-primary {
+  border-color: var(--vfr-accent);
+  background: var(--vfr-accent);
+  color: var(--vfr-accent-ink);
+}
+
+.vfrecon-r-btn-primary:hover {
+  background: #cdfb91;
+  border-color: #cdfb91;
+}
+
+.vfrecon-r-btn-ghost {
+  background: transparent;
+  color: var(--vfr-ink-2);
+}
+
+.vfrecon-r-btn-ghost:hover {
+  border-color: var(--vfr-accent);
+  color: var(--vfr-accent);
+}
+
+/* 375 px: tabloyu kaydırmadan sığdır */
+@media (max-width: 400px) {
+  .vfrecon-r {
+    padding: 12px 10px 16px;
+  }
+
+  .vfrecon-r-hero-value {
+    font-size: 26px;
+  }
+
+  .vfrecon-r-dims th,
+  .vfrecon-r-dims td {
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+
+  .vfrecon-r-viewer {
+    min-height: 210px;
+    aspect-ratio: 1 / 1;
+  }
+}
+
+@media (min-width: 560px) {
+  .vfrecon-r {
+    padding: 18px 18px 20px;
+    gap: 16px;
+  }
+
+  .vfrecon-r-title {
+    font-size: 17px;
+  }
+
+  .vfrecon-r-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 14px;
+  }
+
+  .vfrecon-r-facts > div {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+
+  .vfrecon-r-facts dt {
+    display: block;
+    margin-bottom: 1px;
+  }
+
+  .vfrecon-r-facts dd {
+    text-align: left;
+  }
+
+  .vfrecon-r-viewer {
+    aspect-ratio: 16 / 9;
+  }
+
+  .vfrecon-r-previews {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vfrecon-r-actions {
+    flex-direction: row;
+  }
+}
+
+/* ========================================================================== */
+/* 2 · "Video Yükle" İSTEĞE BAĞLI ALANLARI (konum + bilinen ölçü)            */
+/* ========================================================================== */
+
+.vfrecon-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #223033;
+  border-radius: 12px;
+  background: #151f22;
+  color: #edf4ef;
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.vfrecon-extra-title {
+  margin: 0;
+  color: #6f8a8d;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.vfrecon-extra-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.vfrecon-extra-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid #2e4043;
+  border-radius: 9px;
+  background: #1b2629;
+  color: #edf4ef;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vfrecon-extra-btn:hover:not(:disabled) {
+  border-color: #bcf179;
+  color: #bcf179;
+}
+
+.vfrecon-extra-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vfrecon-extra-btn:focus-visible,
+.vfrecon-extra-select:focus-visible,
+.vfrecon-extra-input:focus-visible {
+  outline: 2px solid #bcf179;
+  outline-offset: 2px;
+}
+
+.vfrecon-extra-select,
+.vfrecon-extra-input {
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid #2e4043;
+  border-radius: 9px;
+  background: #0d1416;
+  color: #edf4ef;
+  font: inherit;
+}
+
+.vfrecon-extra-input {
+  flex: 1 1 96px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.vfrecon-extra-state {
+  flex: 1 1 100%;
+  color: #a3b7b9;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vfrecon-extra-state[data-kind="ok"] {
+  color: #bcf179;
+}
+
+.vfrecon-extra-state[data-kind="warn"] {
+  color: #ffb478;
+}
+
+.vfrecon-extra-state[data-kind="err"] {
+  color: #ff6b6b;
+}
+
+.vfrecon-extra-note {
+  margin: 0;
+  color: #6f8a8d;
+  font-size: 11px;
+}
+
+@media (min-width: 560px) {
+  .vfrecon-extra-state {
+    flex: 0 1 auto;
+  }
+}

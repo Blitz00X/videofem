@@ -1,0 +1,229 @@
+/* recon-upload-ui.css — yalnız .vfrecon-* kapsamlı stiller (Video Yükle bileşeni) */
+
+.vfrecon {
+  --vfrecon-bg: #0d1416;
+  --vfrecon-panel: #151f22;
+  --vfrecon-panel-2: #1b2629;
+  --vfrecon-line: #2e4043;
+  --vfrecon-line-soft: #223033;
+  --vfrecon-ink: #edf4ef;
+  --vfrecon-ink-2: #a3b7b9;
+  --vfrecon-ink-3: #6f8a8d;
+  --vfrecon-accent: #bcf179;
+  --vfrecon-accent-ink: #101719;
+  --vfrecon-warn: #ffb478;
+  --vfrecon-err: #ff6b6b;
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 20px;
+  border: 1px solid var(--vfrecon-line);
+  border-radius: 14px;
+  background: var(--vfrecon-bg);
+  color: var(--vfrecon-ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.vfrecon *,
+.vfrecon *::before,
+.vfrecon *::after {
+  box-sizing: border-box;
+}
+
+.vfrecon-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.vfrecon-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.vfrecon-sub {
+  margin: 0;
+  color: var(--vfrecon-ink-2);
+  font-size: 13px;
+}
+
+.vfrecon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.vfrecon-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid var(--vfrecon-line);
+  border-radius: 10px;
+  background: var(--vfrecon-panel-2);
+  color: var(--vfrecon-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.vfrecon-btn:hover:not(:disabled) {
+  border-color: var(--vfrecon-accent);
+  color: var(--vfrecon-accent);
+}
+
+.vfrecon-btn:focus-visible {
+  outline: 2px solid var(--vfrecon-accent);
+  outline-offset: 2px;
+}
+
+.vfrecon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vfrecon-btn-primary {
+  background: var(--vfrecon-accent);
+  border-color: var(--vfrecon-accent);
+  color: var(--vfrecon-accent-ink);
+}
+
+.vfrecon-btn-primary:hover:not(:disabled) {
+  background: #cdfb91;
+  border-color: #cdfb91;
+  color: var(--vfrecon-accent-ink);
+}
+
+.vfrecon-btn-ghost {
+  background: transparent;
+  color: var(--vfrecon-ink-2);
+}
+
+.vfrecon-hint {
+  color: var(--vfrecon-ink-3);
+  font-size: 12px;
+}
+
+.vfrecon-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--vfrecon-line-soft);
+  border-radius: 12px;
+  background: var(--vfrecon-panel);
+}
+
+.vfrecon-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vfrecon-facts dt {
+  color: var(--vfrecon-ink-3);
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.vfrecon-facts dd {
+  margin: 0;
+  overflow: hidden;
+  color: var(--vfrecon-ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vfrecon-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vfrecon-bar {
+  position: relative;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--vfrecon-panel-2);
+}
+
+.vfrecon-bar > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--vfrecon-accent);
+  transition: width 0.2s ease;
+}
+
+.vfrecon-bar[data-role="upload-bar"] > span {
+  background: #7fc7ff;
+}
+
+.vfrecon-status {
+  margin: 0;
+  color: var(--vfrecon-ink-2);
+  font-size: 13px;
+}
+
+.vfrecon-error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 107, 107, 0.4);
+  border-radius: 10px;
+  background: rgba(255, 107, 107, 0.1);
+  color: var(--vfrecon-err);
+  font-size: 13px;
+}
+
+.vfrecon-job {
+  margin: 0;
+  color: var(--vfrecon-ink-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+
+.vfrecon[data-state="error"] .vfrecon-status {
+  color: var(--vfrecon-err);
+}
+
+.vfrecon[data-state="done"] .vfrecon-status {
+  color: var(--vfrecon-accent);
+}
+
+.vfrecon[data-state="cancelled"] .vfrecon-status {
+  color: var(--vfrecon-warn);
+}
+
+@media (max-width: 520px) {
+  .vfrecon {
+    padding: 14px 12px 16px;
+    border-radius: 12px;
+  }
+
+  .vfrecon-title {
+    font-size: 16px;
+  }
+
+  .vfrecon-btn {
+    flex: 1 1 auto;
+  }
+
+  .vfrecon-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

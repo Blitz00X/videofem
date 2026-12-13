@@ -115,12 +115,14 @@
 </main>
 <section id="scan-section" hidden aria-label="Kamera ile Tarama">
   <div class="scan-mode-bar" role="tablist" aria-label="Kamera modu">
+    <button type="button" id="mode-recon" role="tab" aria-selected="false" data-cam-mode="recon">3B Bina · Video Yükle</button>
     <button type="button" id="mode-bina" role="tab" aria-selected="true" data-cam-mode="bina">Mod 1 · Bina Tarama</button>
     <button type="button" id="mode-olcek" role="tab" aria-selected="false" data-cam-mode="olcek">Mod 2 · Ölçek Sistemi (Denklem Ağı)</button>
     <span class="mode-hint" id="scan-mode-hint">Bina çevresi kamera taraması + WebXR/OSM ölçek</span>
   </div>
   <div id="scan-bina-pane" class="scan-pane"></div>
   <div id="scan-olcek-pane" class="scan-pane" hidden></div>
+  <div id="scan-recon-pane" class="scan-pane" hidden></div>
 </section>
 
 <script type="module">
@@ -129,6 +131,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 import { PLYLoader } from './vendor/PLYLoader.js';
 import { initMobileScanner } from './capture/scan-ui.js';
 import { initScaleGraphMode } from './scale-graph/scale-graph-ui.js';
+import { mountReconUpload } from './recon/recon-upload-ui.js';
+import { mountReconResult } from './recon/recon-result-ui.js';
 
 const CLASSES = [
   { n: 1, t: 'Görsel temsil', s: 'Üretken YZ benzeri', need: 'Tek fotoğraftan üretken 3B model. Ölçü yok; henüz üretilmedi.' },
@@ -330,6 +334,10 @@ const scanBinaPane = $('scan-bina-pane');
 const scanOlcekPane = $('scan-olcek-pane');
 const modeBinaBtn = $('mode-bina');
 const modeOlcekBtn = $('mode-olcek');
+const modeReconBtn = $('mode-recon');
+const scanReconPane = $('scan-recon-pane');
+let reconUi = null;
+let reconResultUi = null;
 const scanModeHint = $('scan-mode-hint');
 const twinMain = $('twin-main');
 const classesNav = $('classes');
@@ -345,9 +353,13 @@ const scaleGraphCtrl = initScaleGraphMode({
 function syncCamModeTabs() {
   modeBinaBtn.setAttribute('aria-selected', activeCamMode === 'bina' ? 'true' : 'false');
   modeOlcekBtn.setAttribute('aria-selected', activeCamMode === 'olcek' ? 'true' : 'false');
+  modeReconBtn.setAttribute('aria-selected', activeCamMode === 'recon' ? 'true' : 'false');
   scanBinaPane.hidden = activeCamMode !== 'bina';
   scanOlcekPane.hidden = activeCamMode !== 'olcek';
-  scanModeHint.textContent = activeCamMode === 'olcek'
+  scanReconPane.hidden = activeCamMode !== 'recon';
+  scanModeHint.textContent = activeCamMode === 'recon'
+    ? 'Video telefonda karelere ayrılır, yalnız seçilen kareler parça parça yüklenir'
+    : activeCamMode === 'olcek'
     ? 'Birikimli denklem ağı: nesne oranları + derinlik + tek referansla geriye dönük çözüm'
     : 'Bina çevresi kamera taraması + WebXR/OSM ölçek';
 }
@@ -362,7 +374,7 @@ function setScanMode(active) {
     document.querySelectorAll('#bldgs button[data-b]').forEach(b => b.setAttribute('aria-pressed', 'false'));
     if (launchBtn) launchBtn.setAttribute('aria-pressed', 'true');
     syncCamModeTabs();
-    history.replaceState(null, '', activeCamMode === 'olcek' ? '?mod=olcek' : '?mod=tara');
+    history.replaceState(null, '', `?mod=${activeCamMode === 'bina' ? 'tara' : activeCamMode}`);
   } else {
     scaleGraphCtrl.unmount();
     if (launchBtn) launchBtn.setAttribute('aria-pressed', 'false');
@@ -373,9 +385,33 @@ function setScanMode(active) {
 }
 
 function setCameraSubMode(mode) {
-  const next = mode === 'olcek' ? 'olcek' : 'bina';
+  const next = mode === 'olcek' || mode === 'recon' ? mode : 'bina';
   activeCamMode = next;
-  if (next === 'olcek') {
+  if (next === 'recon') {
+    switchingCamMode = true;
+    try {
+      if (scannerCtrl?.state().open) scannerCtrl.close();
+    } finally {
+      switchingCamMode = false;
+    }
+    scaleGraphCtrl.unmount();
+    setScanMode(true);
+    if (!reconUi) {
+      reconUi = mountReconUpload(scanReconPane, {
+        apiBase: '',
+        onDone: () => {
+          reconResultUi?.unmount();
+          reconResultUi = mountReconResult(scanReconPane, { apiBase: '' });
+        },
+      });
+      // Sayfa yenilenirse son işin sonucu geri gelir (iş kimliği localStorage'da).
+      try {
+        if (localStorage.getItem('videofem.recon.lastjob')) {
+          reconResultUi = mountReconResult(scanReconPane, { apiBase: '' });
+        }
+      } catch { /* localStorage kapalı */ }
+    }
+  } else if (next === 'olcek') {
     switchingCamMode = true;
     try {
       if (scannerCtrl?.state().open) scannerCtrl.close();
@@ -393,9 +429,13 @@ function setCameraSubMode(mode) {
 
 modeBinaBtn.addEventListener('click', () => setCameraSubMode('bina'));
 modeOlcekBtn.addEventListener('click', () => setCameraSubMode('olcek'));
+modeReconBtn.addEventListener('click', () => setCameraSubMode('recon'));
 
 const scannerCtrl = initMobileScanner({
   container: scanBinaPane,
+  onLaunch() {
+    setCameraSubMode('recon');
+  },
   onOpen() {
     activeCamMode = 'bina';
     scaleGraphCtrl.unmount();
@@ -436,6 +476,8 @@ if (params.get('mod') === 'tara') {
   scannerCtrl.open();
 } else if (params.get('mod') === 'olcek') {
   setCameraSubMode('olcek');
+} else if (params.get('mod') === 'recon') {
+  setCameraSubMode('recon');
 }
 </script>
 </body>

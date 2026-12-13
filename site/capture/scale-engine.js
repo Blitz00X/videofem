@@ -371,6 +371,17 @@ function pointToXyz(point) {
 
   if (!isObject(point)) return null;
 
+  const typedArray =
+    typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(point)
+      ? point
+      : null;
+  if (typedArray && typedArray.length >= 3) {
+    const x = numberOrNull(typedArray[0]);
+    const y = numberOrNull(typedArray[1]);
+    const z = numberOrNull(typedArray[2]);
+    if (x !== null && y !== null && z !== null) return [x, y, z];
+  }
+
   const vectorFields = [
     point.pos,
     point.position,
@@ -379,10 +390,20 @@ function pointToXyz(point) {
     point.t
   ];
   for (const value of vectorFields) {
-    if (Array.isArray(value) && value.length >= 3) {
+    if (
+      (Array.isArray(value) ||
+        (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView(value))) &&
+      value.length >= 3
+    ) {
       const x = numberOrNull(value[0]);
       const y = numberOrNull(value[1]);
       const z = numberOrNull(value[2]);
+      if (x !== null && y !== null && z !== null) return [x, y, z];
+    }
+    if (isObject(value)) {
+      const x = numberOrNull(value.x);
+      const y = numberOrNull(value.y);
+      const z = numberOrNull(value.z);
       if (x !== null && y !== null && z !== null) return [x, y, z];
     }
   }
@@ -413,8 +434,8 @@ function pathLengthFromPoints(points) {
   return total > 0 ? total : null;
 }
 
-function normalizePairwiseScale(input) {
-  if (input == null) return null;
+function normalizePairwiseScale(input, depth = 0) {
+  if (input == null || depth > 2) return null;
 
   const direct = positiveNumber(input);
   if (direct !== null) {
@@ -428,7 +449,7 @@ function normalizePairwiseScale(input) {
 
   if (Array.isArray(input)) {
     const items = input
-      .map((item) => normalizePairwiseScale(item))
+      .map((item) => normalizePairwiseScale(item, depth + 1))
       .filter(Boolean);
     if (items.length === 0) return null;
 
@@ -471,7 +492,7 @@ function normalizePairwiseScale(input) {
   if (!hasDirectScale) {
     for (const nested of [input.alignment, input.alignmentResult, input.result]) {
       if (isObject(nested)) {
-        const parsed = normalizePairwiseScale(nested);
+        const parsed = normalizePairwiseScale(nested, depth + 1);
         if (parsed) return parsed;
       }
     }
@@ -751,7 +772,8 @@ export function scaleFromImuFallback(
     const options = isObject(stepDistanceM) ? stepDistanceM : {};
 
     const snapshot =
-      typeof source.getState === 'function' ? source.getState() : source;
+      (typeof source.getState === 'function' ? source.getState() : source) ||
+      {};
 
     const cameraHeightUnits = firstPositive(
       source.modelHeightUnits,
@@ -824,6 +846,9 @@ export function scaleFromImuFallback(
       );
     }
   }
+
+  modelHeight = positiveNumber(modelHeight);
+  cameraHeight = positiveNumber(cameraHeight);
 
   if (modelHeight === null || cameraHeight === null) {
     return invalidEstimate(
@@ -1075,7 +1100,8 @@ function buildMethodGroups(items) {
     }
 
     const sigma = item.uncertaintyPct / 100;
-    const precision = item.weight / (sigma * sigma);
+    const precision =
+      (item.sampleWeight ?? item.weight) / (sigma * sigma);
     group.count += 1;
     group.precision += precision;
     group.numerator += item.scale * precision;
@@ -1096,6 +1122,8 @@ function compareMethodGroups(groups) {
   if (groups.length < 2) {
     return {
       status: groups.length === 1 ? 'single-method' : 'insufficient-data',
+      agreement: null,
+      conflict: false,
       methodCount: groups.length,
       maxDifferencePct: null,
       tolerancePct: null,
@@ -1119,7 +1147,7 @@ function compareMethodGroups(groups) {
         a.uncertaintyPct,
         b.uncertaintyPct
       );
-      const tolerancePct = Math.max(10, 1.5 * combinedSigmaPct);
+      const tolerancePct = Math.max(8, 1.5 * combinedSigmaPct);
       const status = differencePct <= tolerancePct ? 'agreement' : 'conflict';
 
       if (differencePct > maxDifferencePct) {
@@ -1143,6 +1171,8 @@ function compareMethodGroups(groups) {
 
   return {
     status: conflict ? 'conflict' : 'agreement',
+    agreement: !conflict,
+    conflict,
     methodCount: groups.length,
     maxDifferencePct: round(maxDifferencePct, 4),
     tolerancePct: round(maxTolerancePct, 4),
@@ -1197,8 +1227,12 @@ export function fuseScaleEstimates(estimates) {
     estimates: [],
     outliers: [],
     methods: [],
+    conflict: false,
+    agreement: null,
     crossMethod: {
       status: 'insufficient-data',
+      agreement: null,
+      conflict: false,
       methodCount: 0,
       maxDifferencePct: null,
       tolerancePct: null,
@@ -1241,11 +1275,6 @@ export function fuseScaleEstimates(estimates) {
 
   flagOutliers(valid);
 
-  const used = valid.filter((item) => !item.outlier);
-  if (used.length === 0) {
-    return invalidFusion('all valid scale estimates were rejected as outliers', breakdown);
-  }
-
   breakdown.outliers = valid
     .filter((item) => item.outlier)
     .map((item) => ({
@@ -1255,6 +1284,11 @@ export function fuseScaleEstimates(estimates) {
       uncertaintyPct: round(item.uncertaintyPct, 4),
       reason: 'robust outlier'
     }));
+
+  const used = valid.filter((item) => !item.outlier);
+  if (used.length === 0) {
+    return invalidFusion('all valid scale estimates were rejected as outliers', breakdown);
+  }
 
   // Normalize the average trust weight to 1. This prevents an arbitrary
   // absolute weight scale from pretending to add extra independent samples.
@@ -1356,6 +1390,7 @@ export function fuseScaleEstimates(estimates) {
     scale: round(item.scale, 9),
     uncertaintyPct: round(item.uncertaintyPct, 4),
     weight: round(item.weight, 6),
+    detail: item.detail,
     outlier: item.outlier,
     accepted: !item.outlier,
     contributionPct: item.outlier
@@ -1375,6 +1410,8 @@ export function fuseScaleEstimates(estimates) {
   }));
 
   breakdown.crossMethod = crossMethod;
+  breakdown.conflict = crossMethod.conflict;
+  breakdown.agreement = crossMethod.agreement;
   breakdown.fusion = {
     nSources: groups.length,
     nEstimates: valid.length,
@@ -1512,14 +1549,17 @@ export function estimateBuildingDimensions(modelBboxUnits, fusedResult) {
   let confidence = 'medium';
   let femReady = false;
   let scaleMethod = 'identity';
-  let explicitFemReady = null;
+  let hasUncertainty = false;
 
   if (fusedResult == null) {
-    // Already-metric bbox, typically an OSM footprint summary.
+    // Already-metric bbox, typically an OSM footprint summary. The unit
+    // conversion is exact, but no measurement uncertainty was supplied, so
+    // this is not by itself evidence that the model is FEM-ready.
     scale = 1;
     uncertaintyPct = 0;
     confidence = 'medium';
     scaleMethod = 'identity';
+    femReady = false;
   } else if (typeof fusedResult === 'number' || typeof fusedResult === 'string') {
     scale = positiveNumber(fusedResult);
     if (scale === null) {
@@ -1531,7 +1571,15 @@ export function estimateBuildingDimensions(modelBboxUnits, fusedResult) {
     uncertaintyPct = 0;
     confidence = 'high';
     scaleMethod = 'numeric';
+    femReady = false;
   } else if (isObject(fusedResult)) {
+    if (fusedResult.valid === false) {
+      return invalidDimensions(
+        fusedResult.reason || 'fused result is flagged invalid',
+        modelBboxUnits
+      );
+    }
+
     scale = firstPositive(
       fusedResult.scale,
       fusedResult.scale_m_per_unit,
@@ -1548,6 +1596,7 @@ export function estimateBuildingDimensions(modelBboxUnits, fusedResult) {
       fusedResult.uncertaintyPct,
       fusedResult.uncertainty_pct
     );
+    hasUncertainty = providedUncertainty !== null;
     uncertaintyPct = providedUncertainty ?? 0;
     uncertaintyPct = clamp(uncertaintyPct, 0, 100);
 
@@ -1571,10 +1620,10 @@ export function estimateBuildingDimensions(modelBboxUnits, fusedResult) {
         : typeof fusedResult.fem_ready === 'boolean'
           ? fusedResult.fem_ready
           : null;
-    explicitFemReady = femValue;
     femReady =
       femValue ??
-      (uncertaintyPct <= FEM_READY_MAX_UNCERTAINTY_PCT &&
+      (hasUncertainty &&
+        uncertaintyPct <= FEM_READY_MAX_UNCERTAINTY_PCT &&
         confidence !== 'low');
 
     scaleMethod =
@@ -1584,12 +1633,6 @@ export function estimateBuildingDimensions(modelBboxUnits, fusedResult) {
       'fused result must be a number or an object',
       modelBboxUnits
     );
-  }
-
-  if (explicitFemReady === null) {
-    femReady =
-      uncertaintyPct <= FEM_READY_MAX_UNCERTAINTY_PCT &&
-      confidence !== 'low';
   }
 
   const widthM = bbox.width * scale;
@@ -1630,6 +1673,9 @@ export function estimateBuildingDimensions(modelBboxUnits, fusedResult) {
       coverage: '1-sigma',
       lower,
       upper,
+      min: lower,
+      max: upper,
+      dimensionsM: { min: lower, max: upper },
       widthM: { min: lower[0], max: upper[0] },
       lengthM: { min: lower[1], max: upper[1] },
       heightM: { min: lower[2], max: upper[2] }

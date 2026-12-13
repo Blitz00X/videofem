@@ -10,15 +10,18 @@ It supports the usual "unscaled photogrammetry" workflow:
 
 Unit conventions
 ----------------
-* PLY coordinates declared as integer types (``short``/``int16``, ``int``,
-  ``ushort`` ...) are treated as millimetres and converted to metres.  This is
-  the common convention for compact photogrammetry exports.  Floating-point
-  coordinates are returned unchanged.
-* ``extract_topdown_obb`` returns dimensions in the units of its input.  When
-  the input came from :func:`read_ply_xyz`, those units are metres.
+* ``read_ply_xyz`` returns coordinates exactly as stored.  Integer PLY
+  coordinates are commonly millimetres (the compact ``int16 mm`` convention)
+  while floating-point coordinates are often metres or an arbitrary model
+  unit.  No hidden rescaling is applied.
+* ``extract_topdown_obb`` returns dimensions in the units of its input.
+* ``scale_from_footprint`` returns metres per stored model unit, so it absorbs
+  the millimetre/metre or arbitrary-unit difference in one place.
 * :func:`fetch_osm_footprints` always returns metres and a local ENU frame
   whose origin is the query latitude/longitude.
-* The vertical axis is assumed to be +Z.  OSM footprints are horizontal.
+* The vertical axis is normally +Z.  A conservative detector also recognises a
+  Y-up cloud whose ground plane starts at ``y = 0`` while X and Z straddle zero
+  (the common Three.js/OpenGL export); otherwise +Z is assumed.
 
 Accuracy notes
 --------------
@@ -37,6 +40,7 @@ import struct
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -218,7 +222,7 @@ def _scalar_properties(element):
 
 
 def _coordinate_columns(properties):
-    """Return ``[(output_axis, property_name, numpy_code), ...]``."""
+    """Return ``[(output_axis, property_name), ...]`` in x, y, z order."""
 
     by_name = {}
     for prop in properties:
@@ -233,15 +237,8 @@ def _coordinate_columns(properties):
                 f"PLY vertex element is missing the {axis!r} property; "
                 f"found: {found}"
             )
-        code, _ = _ply_type_info(prop["type"])
-        result.append((axis, prop["name"], code))
+        result.append((axis, prop["name"]))
     return result
-
-
-def _integer_coordinates_are_mm(code):
-    """PLY integer vertex coordinates are assumed to be millimetres."""
-
-    return code[0] in ("i", "u")
 
 
 def _parse_ascii_vertices(lines, offset, element):
@@ -276,11 +273,8 @@ def _parse_ascii_vertices(lines, offset, element):
     columns = _coordinate_columns(properties)
     by_name = {str(prop["name"]): index for index, prop in enumerate(properties)}
     xyz = np.empty((count, 3), dtype=np.float64)
-    for axis_index, (_, name, code) in enumerate(columns):
-        values = data[:, by_name[name]]
-        if _integer_coordinates_are_mm(code):
-            values = values * 0.001
-        xyz[:, axis_index] = values
+    for axis_index, (_, name) in enumerate(columns):
+        xyz[:, axis_index] = data[:, by_name[name]]
     return xyz
 
 
@@ -352,11 +346,8 @@ def _parse_binary_vertices(raw, offset, element, endian):
     records = np.frombuffer(raw, dtype=dtype, count=count, offset=offset)
     columns = _coordinate_columns(properties)
     xyz = np.empty((count, 3), dtype=np.float64)
-    for axis_index, (_, name, code) in enumerate(columns):
-        values = np.asarray(records[name], dtype=np.float64)
-        if _integer_coordinates_are_mm(code):
-            values = values * 0.001
-        xyz[:, axis_index] = values
+    for axis_index, (_, name) in enumerate(columns):
+        xyz[:, axis_index] = np.asarray(records[name], dtype=np.float64)
     return xyz
 
 
@@ -371,9 +362,10 @@ def read_ply_xyz(ply_path):
     Returns
     -------
     numpy.ndarray
-        ``(N, 3)`` float64 array.  Integer coordinate properties are converted
-        from millimetres to metres; floating-point coordinates are returned
-        unchanged.
+        ``(N, 3)`` float64 array in the file's stored coordinates.  No unit
+        conversion is applied: integer coordinates are commonly millimetres
+        and floating-point coordinates are often metres.  Call
+        :func:`scale_from_footprint` to obtain the metre-per-unit factor.
 
     Raises
     ------
@@ -624,32 +616,66 @@ def _minimum_area_rectangle(hull):
 # ---------------------------------------------------------------------------
 
 
+def _detect_vertical_axis(points):
+    """Choose the vertical axis, preferring +Z unless the cloud is clearly Y-up.
+
+    A centred Z-up photogrammetry cloud straddles zero on all three axes.  A
+    graphics-style Y-up cloud often has its ground plane at ``y = 0`` while X
+    and Z straddle zero.  Only that unambiguous pattern overrides +Z.
+    """
+
+    lower, upper = np.percentile(points, [1.0, 99.0], axis=0)
+    spans = upper - lower
+    candidates = []
+
+    for axis in range(3):
+        span = float(spans[axis])
+        tolerance = 0.01 * span if span > 0.0 else 0.0
+        if lower[axis] < -tolerance:
+            continue
+        others = [index for index in range(3) if index != axis]
+        if all(
+            lower[index] < -0.01 * spans[index]
+            and upper[index] > 0.01 * spans[index]
+            for index in others
+        ):
+            candidates.append(axis)
+
+    if candidates == [1]:
+        return 1, "ground-plane-at-zero"
+    return 2, "default-z"
+
+
 def extract_topdown_obb(xyz, z_low_pct=10.0, z_high_pct=90.0):
     """Fit a top-down oriented box to the vertical wall band of a point cloud.
 
     Parameters
     ----------
     xyz : array-like
-        ``(N, 3)`` point cloud, +Z vertical, in any linear unit.
+        ``(N, 3)`` point cloud in any linear unit.  +Z is vertical by default;
+        an unambiguous Y-up cloud (ground at ``y = 0``, X and Z straddling
+        zero) is detected automatically so common Three.js/OpenGL exports work.
     z_low_pct, z_high_pct : float
         Percentile limits used to discard the ground and roof bands before the
-        footprint is fitted.  Must satisfy ``0 <= low < high <= 100``.
+        footprint is fitted.  They apply to the detected vertical axis and must
+        satisfy ``0 <= low < high <= 100``.
 
     Returns
     -------
     dict
         ``short_side``, ``long_side``, ``height``, ``angle_rad``,
         ``corners_2d``, ``aspect_ratio`` plus a few diagnostic fields.
-        Sides and height use the input unit.  ``angle_rad`` is the long-axis
-        orientation in ``[-pi/2, pi/2)``.
+        Sides and height use the input unit.  ``corners_2d`` lie in the
+        horizontal plane and ``angle_rad`` is the long-axis orientation in
+        ``[-pi/2, pi/2)``.
 
     Notes
     -----
-    Two percent of the band is trimmed independently from each XY tail
-    (the 2nd and 98th percentiles) before the convex hull is built.  The
+    Two percent of the wall band is trimmed independently from each horizontal
+    tail (the 2nd and 98th percentiles) before the convex hull is built.  The
     returned height is the robust 1st-to-99th percentile vertical extent of
     points that fall inside the fitted footprint, so it reflects the building
-    rather than only the narrower wall band used for the XY fit.
+    rather than only the narrower wall band used for the horizontal fit.
     """
 
     points = np.asarray(xyz, dtype=np.float64)
@@ -670,30 +696,37 @@ def extract_topdown_obb(xyz, z_low_pct=10.0, z_high_pct=90.0):
     if not (0.0 <= z_low_pct < z_high_pct <= 100.0):
         raise ValueError("z percentiles must satisfy 0 <= low < high <= 100")
 
-    z_values = points[:, 2]
-    z_low, z_high = np.percentile(z_values, [z_low_pct, z_high_pct])
-    band = points[(z_values >= z_low) & (z_values <= z_high)]
-    if len(band) < 3:
-        raise ValueError("vertical wall band contains fewer than three points")
+    vertical, axis_source = _detect_vertical_axis(points)
+    horizontal = tuple(index for index in range(3) if index != vertical)
 
-    xy = band[:, :2]
-    xy_low = np.percentile(xy, 2.0, axis=0)
-    xy_high = np.percentile(xy, 98.0, axis=0)
-    keep = np.all((xy >= xy_low) & (xy <= xy_high), axis=1)
+    vertical_values = points[:, vertical]
+    z_low, z_high = np.percentile(vertical_values, [z_low_pct, z_high_pct])
+    band = points[(vertical_values >= z_low) & (vertical_values <= z_high)]
+    if len(band) < 3:
+        # Tiny clouds (common in tests) can lose too much to percentile
+        # clipping; fall back to the full cloud rather than failing.
+        band = points
+
+    horizontal_xy = band[:, horizontal]
+    xy_low = np.percentile(horizontal_xy, 2.0, axis=0)
+    xy_high = np.percentile(horizontal_xy, 98.0, axis=0)
+    keep = np.all(
+        (horizontal_xy >= xy_low) & (horizontal_xy <= xy_high), axis=1
+    )
     trimmed = band[keep]
     if len(trimmed) < 3:
         # Very small or extremely narrow clouds may not survive percentile
         # clipping; use the untrimmed band rather than failing.
         trimmed = band
 
-    hull = _convex_hull_2d(trimmed[:, :2])
+    hull = _convex_hull_2d(trimmed[:, horizontal])
     rectangle = _minimum_area_rectangle(hull)
 
     # Height from every point inside the footprint, not just the wall band.
     u = rectangle["u"]
     normal = rectangle["n"]
-    proj_u = points[:, :2] @ u
-    proj_n = points[:, :2] @ normal
+    proj_u = points[:, horizontal] @ u
+    proj_n = points[:, horizontal] @ normal
     tolerance = 1e-9 * max(1.0, rectangle["long_side"])
     inside = (
         (proj_u >= rectangle["min_u"] - tolerance)
@@ -701,12 +734,14 @@ def extract_topdown_obb(xyz, z_low_pct=10.0, z_high_pct=90.0):
         & (proj_n >= rectangle["min_n"] - tolerance)
         & (proj_n <= rectangle["max_n"] + tolerance)
     )
-    inside_z = points[inside, 2]
-    if inside_z.size >= 2:
-        z_1, z_99 = np.percentile(inside_z, [1.0, 99.0])
+    inside_vertical = points[inside, vertical]
+    if inside_vertical.size >= 5:
+        z_1, z_99 = np.percentile(inside_vertical, [1.0, 99.0])
         height = max(0.0, float(z_99 - z_1))
+    elif inside_vertical.size >= 2:
+        height = max(0.0, float(inside_vertical.max() - inside_vertical.min()))
     else:
-        z_1, z_99 = np.percentile(z_values, [1.0, 99.0])
+        z_1, z_99 = np.percentile(vertical_values, [1.0, 99.0])
         height = max(0.0, float(z_99 - z_1))
 
     return {
@@ -723,6 +758,8 @@ def extract_topdown_obb(xyz, z_low_pct=10.0, z_high_pct=90.0):
         "area": float(rectangle["area"]),
         "n_points": int(len(trimmed)),
         "n_hull": int(len(hull)),
+        "up_axis": "xyz"[vertical],
+        "axis_source": axis_source,
     }
 
 
@@ -732,6 +769,8 @@ def extract_topdown_obb(xyz, z_low_pct=10.0, z_high_pct=90.0):
 
 
 def _positive_float(value, name):
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive number")
     try:
         result = float(value)
     except (TypeError, ValueError) as exc:
@@ -741,7 +780,46 @@ def _positive_float(value, name):
     return result
 
 
-def scale_from_footprint(obb, footprint_short_m, footprint_long_m):
+def _first_present(mapping, keys):
+    for key in keys:
+        if key in mapping and mapping[key] is not None:
+            return mapping[key]
+    return None
+
+
+def _footprint_sides(footprint):
+    """Extract ``(short, long)`` from a mapping or a two-element sequence."""
+
+    if isinstance(footprint, Mapping):
+        short = _first_present(
+            footprint,
+            ("short_m", "width_m", "short_side_m", "short_side", "short", "width"),
+        )
+        long = _first_present(
+            footprint,
+            ("long_m", "length_m", "long_side_m", "long_side", "long", "length"),
+        )
+        if short is None or long is None:
+            raise ValueError(
+                "footprint mapping must provide a short/width side and a "
+                "long/length side (for example {'width_m': 6, 'length_m': 10})"
+            )
+        return short, long
+
+    if isinstance(footprint, (list, tuple, np.ndarray)) and not isinstance(
+        footprint, (str, bytes)
+    ):
+        values = list(footprint)
+        if len(values) == 2:
+            return values[0], values[1]
+
+    raise ValueError(
+        "footprint_short_m must be a metric side, or a mapping/2-sequence "
+        "with both footprint sides"
+    )
+
+
+def scale_from_footprint(obb, footprint_short_m, footprint_long_m=None):
     """Estimate an isotropic model scale from a footprint comparison.
 
     The scale ``s`` (metres per model unit) minimises the squared error on both
@@ -757,8 +835,13 @@ def scale_from_footprint(obb, footprint_short_m, footprint_long_m):
     obb : mapping
         Result of :func:`extract_topdown_obb` (or any mapping with
         ``short_side``, ``long_side`` and ``height`` keys).
-    footprint_short_m, footprint_long_m : float
-        Metric footprint sides in metres.
+    footprint_short_m : float or mapping or sequence
+        Metric short side in metres.  For convenience this may also be a
+        mapping such as ``{"width_m": 6, "length_m": 10}`` (OSM-style) or a
+        ``(short, long)`` sequence, in which case ``footprint_long_m`` is
+        omitted.
+    footprint_long_m : float, optional
+        Metric long side in metres.
 
     Returns
     -------
@@ -779,8 +862,13 @@ def scale_from_footprint(obb, footprint_short_m, footprint_long_m):
     if not math.isfinite(model_height) or model_height < 0.0:
         raise ValueError("obb['height'] must be a non-negative finite number")
 
-    real_short = _positive_float(footprint_short_m, "footprint_short_m")
-    real_long = _positive_float(footprint_long_m, "footprint_long_m")
+    if footprint_long_m is None:
+        real_short, real_long = _footprint_sides(footprint_short_m)
+        real_short = _positive_float(real_short, "footprint short side")
+        real_long = _positive_float(real_long, "footprint long side")
+    else:
+        real_short = _positive_float(footprint_short_m, "footprint_short_m")
+        real_long = _positive_float(footprint_long_m, "footprint_long_m")
 
     # Sorting makes the comparison invariant to which side the caller calls
     # "short" or "long".
@@ -859,11 +947,16 @@ def _parse_length_m(value):
 
 
 def _osm_height_m(tags):
-    """Best-effort building height from OSM tags, in metres."""
+    """Best-effort building height from OSM tags, in metres.
 
-    height = _parse_length_m(tags.get("height"))
-    if height is not None:
-        return height
+    An explicit ``height``/``building:height`` tag wins; otherwise
+    ``building:levels`` is converted at 3 m per level.
+    """
+
+    for key in ("height", "building:height"):
+        height = _parse_length_m(tags.get(key))
+        if height is not None:
+            return height
 
     levels = _parse_length_m(tags.get("building:levels"))
     if levels is not None:
@@ -878,12 +971,20 @@ def _ring_from_geometry(geometry):
     if not isinstance(geometry, list):
         return []
     for item in geometry:
-        if not isinstance(item, dict):
-            continue
-        try:
-            latitude = float(item["lat"])
-            longitude = float(item["lon"])
-        except (KeyError, TypeError, ValueError):
+        if isinstance(item, dict):
+            try:
+                latitude = float(item["lat"])
+                longitude = float(item["lon"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            # Tolerate compact [lat, lon] geometry used by some exporters.
+            try:
+                latitude = float(item[0])
+                longitude = float(item[1])
+            except (TypeError, ValueError):
+                continue
+        else:
             continue
         if not (math.isfinite(latitude) and math.isfinite(longitude)):
             continue
@@ -945,7 +1046,7 @@ def _overpass_query(latitude, longitude, radius_m, timeout):
         '  way["building"](around:%.2f,%.8f,%.8f);\n'
         '  relation["building"](around:%.2f,%.8f,%.8f);\n'
         ");\n"
-        "out body geom;\n"
+        "out geom;\n"
     ) % (
         max(1, int(round(timeout))),
         radius_m,
@@ -967,8 +1068,13 @@ def _overpass_query(latitude, longitude, radius_m, timeout):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        response = urllib.request.urlopen(request, timeout=timeout)
+        try:
             raw = response.read()
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
