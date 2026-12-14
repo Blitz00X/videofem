@@ -41,7 +41,7 @@ export const DEFAULT_OPTIONS = Object.freeze({
   maxFrames: 400,
   // Uzun kenar sınırı: sunucu CPU'da SIFT yapıyor ve ön vekil 5 MB/istek sınırı var.
   // 1920 px'te 4K karesi ~0,5-1 MB; 0 = sınırsız (yerel GPU işleme için).
-  maxSide: 1920,
+  maxSide: 1280,
 });
 
 export const FRAME_SOURCE = 'browser';
