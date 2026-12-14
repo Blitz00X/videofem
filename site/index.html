@@ -133,6 +133,11 @@ import { initMobileScanner } from './capture/scan-ui.js';
 import { initScaleGraphMode } from './scale-graph/scale-graph-ui.js';
 import { mountReconUpload } from './recon/recon-upload-ui.js';
 import { mountReconResult } from './recon/recon-result-ui.js';
+// ?is=<iş kimliği>: belirli bir işin sonucunu açar (adres yeniden yazılmadan önce okunur).
+try {
+  const isParam = new URLSearchParams(location.search).get('is');
+  if (isParam && /^[0-9a-f]{16}$/.test(isParam)) localStorage.setItem('videofem.recon.lastjob', isParam);
+} catch { /* localStorage kapalı */ }
 
 const CLASSES = [
   { n: 1, t: 'Görsel temsil', s: 'Üretken YZ benzeri', need: 'Tek fotoğraftan üretken 3B model. Ölçü yok; henüz üretilmedi.' },
@@ -405,11 +410,6 @@ function setCameraSubMode(mode) {
           reconResultUi.element?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         },
       });
-      // ?is=<iş kimliği> bağlantısı belirli bir işin sonucunu açar.
-      try {
-        const isParam = new URLSearchParams(location.search).get('is');
-        if (isParam && /^[0-9a-f]{16}$/.test(isParam)) localStorage.setItem('videofem.recon.lastjob', isParam);
-      } catch { /* localStorage kapalı */ }
       // Sayfa yenilenirse son işin sonucu geri gelir (iş kimliği localStorage'da).
       try {
         if (localStorage.getItem('videofem.recon.lastjob')) {
