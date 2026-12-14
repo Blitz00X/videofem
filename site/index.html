@@ -402,6 +402,7 @@ function setCameraSubMode(mode) {
         onDone: () => {
           reconResultUi?.unmount();
           reconResultUi = mountReconResult(scanReconPane, { apiBase: '' });
+          reconResultUi.element?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         },
       });
       // Sayfa yenilenirse son işin sonucu geri gelir (iş kimliği localStorage'da).

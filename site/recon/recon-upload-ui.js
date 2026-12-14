@@ -76,7 +76,7 @@ export function stageLabel(stage) {
     case 'finalizing':
       return 'Sunucuda iş kapatılıyor…';
     case 'done':
-      return 'Bitti.';
+      return 'Yüklendi. Sunucu işliyor; sonuç aşağıda görünecek (birkaç dakika).';
     case 'error':
       return 'Hata.';
     case 'cancelled':

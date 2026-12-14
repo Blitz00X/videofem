@@ -840,7 +840,7 @@ async function run() {
   assert.match(saving.text, /1\.1 GB → 198\.0 MB/);
   assert.equal(ui.describeSaving(0, 10), null);
   assert.equal(ui.stageLabel('extracting'), 'Kareler çıkarılıyor…');
-  assert.equal(ui.stageLabel('done'), 'Bitti.');
+  assert.equal(ui.stageLabel('done'), 'Yüklendi. Sunucu işliyor; sonuç aşağıda görünecek (birkaç dakika).');
   assert.throws(() => ui.mountReconUpload(null), /container/);
 
   console.log('PASS: frame-extractor.js (Laplace/pencere/kopya/akis)');
